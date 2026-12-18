@@ -1,4 +1,12 @@
--- Circles to search; turns toward the nearest enemy in view and fires when it is dead ahead.
+-- Drives to random points to search; turns toward the nearest enemy in view and fires when it is dead ahead.
+-- Globals keep their values between frames.
+-- The `turn` value that points `me` at (x, y); the game limits it to -100..100
+local function turn_to(me, x, y)
+  local diff = math.atan(y - me.y, x - me.x) - me.angle
+  diff = (diff + math.pi) % (2 * math.pi) - math.pi -- into -pi..pi
+  return diff / (math.pi / 20) * 100
+end
+
 function update(input)
   local me = input.self
   local target, best = nil, math.huge
@@ -6,15 +14,26 @@ function update(input)
     local d = (e.x - me.x) ^ 2 + (e.y - me.y) ^ 2
     if d < best then target, best = e, d end
   end
-  if not target then return { throttle = 100, turn = 10 } end
+  -- Blocked on the way to an enemy (an obstacle is between us): go around for 3 seconds
+  local stuck = last_x and (me.x - last_x) ^ 2 + (me.y - last_y) ^ 2 < 1
+  last_x, last_y = me.x, me.y
+  if stuck and target and best > 40 ^ 2 then detour, wait = 60, 0 end
+  detour = (detour or 0) - 1
 
-  -- Angle difference to the enemy, brought into -pi..pi
-  local diff = math.atan(target.y - me.y, target.x - me.x) - me.angle
-  diff = (diff + math.pi) % (2 * math.pi) - math.pi
-  local aimed = math.abs(diff) < 0.05
+  if not target or detour > 0 then
+    -- Search: head for a random point; pick a new one on arrival or after 10 seconds
+    wait = (wait or 0) - 1
+    if wait <= 0 or (goal_x - me.x) ^ 2 + (goal_y - me.y) ^ 2 < 100 ^ 2 then
+      goal_x, goal_y, wait = math.random(100, 1180), math.random(100, 860), 200
+    end
+    return { throttle = 100, turn = turn_to(me, goal_x, goal_y) }
+  end
+
+  local turn = turn_to(me, target.x, target.y)
+  local aimed = math.abs(turn) < 32 -- within 0.05 rad
 
   return {
-    turn = diff / (math.pi / 20) * 100, -- the game limits it to -100..100
+    turn = turn,
     throttle = 50,
     cannon = aimed,
     machine_gun = aimed
