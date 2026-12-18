@@ -15,6 +15,8 @@ A feature spec overrides one of them only by saying so.
 
 ## Features
 
-None yet.
 Each feature has its own directory with a `requirement.md`.
-List each one here with its title, link and description.
+Build them in the order listed: the game window runs the battle engine.
+
+* [Battle](battle/requirement.md) - Run one match between 2 to 8 Lua-controlled robots without a window and print the result.
+* [Game window](game-window/requirement.md) - Show one match live in a window, with the player's robot fighting the other Lua-controlled robots.

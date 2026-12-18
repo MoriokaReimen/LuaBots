@@ -1,0 +1,6 @@
+# two robots on one line
+
+  robot	100 300 0  
+
+# second robot
+robot 500   300 0

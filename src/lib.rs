@@ -1,0 +1,6 @@
+//! LuaBots: a game in which robots controlled by Lua scripts fight each other.
+//!
+//! The library holds the battle engine; the binaries only parse arguments,
+//! run a match and show or print it.
+#![warn(missing_docs)]
+#![forbid(unsafe_code)]

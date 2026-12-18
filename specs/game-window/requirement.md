@@ -1,0 +1,83 @@
+---
+type: Requirement
+title: Game window
+description: Show one match live in a window, with the player's robot fighting the other Lua-controlled robots.
+status: stable
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T12:00:00Z" }
+---
+
+# Game window
+
+## Summary
+The `luabots` binary is the game the player runs.
+It loads the player's Lua file and the enemy Lua files, opens a window, and shows the match live at 20 frames per second.
+The match itself follows every rule of [Battle](../battle/requirement.md); this feature adds no game rule.
+
+Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit points).
+`<path>` in a message is a file path as given on the command line. Fixtures named below are in `specs/battle/`.
+
+## Functional Requirements
+
+### Command
+- FR-1: `luabots [--seed <N>] <LUA_FILE>...` runs one match in a window. The first Lua file controls the player's robot (ID 1); every other file controls an enemy.
+- FR-2: The number of Lua files must be 2 to 8. Otherwise stderr is `error: expected 2 to 8 Lua files, got <n>`, the exit code is 2, and no window opens.
+- FR-3: Lua files are loaded before the window opens. A file that fails to load gives the same error line as Battle FR-5 to FR-9, the exit code is 1, and no window opens.
+- FR-4: Without `--seed`, the seed is chosen from the system clock. `<N>` is an unsigned 64-bit integer.
+- FR-5: When the match starts, stdout gets the line `seed: <N>`.
+- FR-6: The arena is generated from the seed as in Battle FR-14 to FR-18.
+- FR-7: A robot's runtime errors are written to stderr as in Battle FR-36.
+
+### Window
+- FR-8: The window has the title `LuaBots`, starts at 1280 × 960 and can be resized.
+- FR-9: The field is drawn with one scale factor for both axes, the largest at which the whole field fits in the window: `min(window width / 1280, window height / 960)`. The field is centered in the window.
+- FR-10: The match advances one frame for every 0.05 seconds of real time, whatever the drawing rate is.
+- FR-11: When the match has ended, the final state stays on screen until the player closes the window or presses Escape. The command then exits with code 0. Closing the window or pressing Escape during the match also exits with code 0.
+
+### Drawing
+- FR-12: Each obstacle is drawn as a filled rectangle.
+- FR-13: Each living robot is drawn as a filled circle of radius 16 with a line from its center to its edge showing its angle. The player's robot has a different color from the enemies.
+- FR-14: Each living robot has its ID drawn beside it and a bar above it whose filled part is `hp / 100` of its length.
+- FR-15: Each bullet is drawn as a filled circle: radius 4 for the cannon, radius 2 for the machine gun.
+- FR-16: When a robot is destroyed, an explosion (a circle that grows from radius 16 to radius 48) is drawn at its last position for the next 10 match frames.
+
+### Texts
+- FR-17: The top-left corner shows `seed <N>` and the time left as `<m>:<ss>`. The time left is `ceil((3600 − frames simulated) / 20)` seconds, so it starts at `3:00` and ends at `0:00`.
+- FR-18: Below it, one line per robot shows `#<id> <file name> HP <hp>` for a living robot or `#<id> <file name> destroyed` for a destroyed one. `<file name>` is the last component of the path. The player's line ends with ` (you)`.
+- FR-19: A banner in the middle of the window shows the player's outcome:
+
+  | Situation | Banner |
+  |---|---|
+  | Match running, player's robot alive | none |
+  | Player's robot destroyed (match running or ended) | `GAME OVER` |
+  | Match ended with `win 1` | `YOU WIN` |
+  | Match ended with a win of another robot | `GAME OVER` |
+  | Match ended with a draw that includes robot 1 | `DRAW` |
+  | Match ended with a draw that does not include robot 1 | `GAME OVER` |
+  | Match ended with no survivors | `GAME OVER` |
+- FR-20: After the player's robot is destroyed, the match keeps running and stays on screen until it ends.
+
+## Acceptance Criteria
+ACs marked "manual" need a display and a person, so they have no integration test.
+Where such an AC names a pure function, a unit test of that function covers it.
+
+- AC-1 (FR-2): When `luabots` is run without arguments, then stdout is empty, stderr is `error: expected 2 to 8 Lua files, got 0` and the exit code is 2.
+- AC-2 (FR-2): When `luabots idle.lua`, then stdout is empty, stderr is `error: expected 2 to 8 Lua files, got 1` and the exit code is 2.
+- AC-3 (FR-3): When `luabots idle.lua missing.lua` (`missing.lua` does not exist), then stdout is empty, stderr is `error: <path of missing.lua>: cannot read file` and the exit code is 1.
+- AC-4 (FR-3): When `luabots no-update.lua idle.lua`, then stdout is empty, stderr is `error: <path of no-update.lua>: function 'update' is not defined` and the exit code is 1.
+- AC-5 (FR-3): When `luabots idle.lua syntax-error.lua`, then stdout is empty, stderr is a single line that starts with `error: <path of syntax-error.lua>: ` and the exit code is 1.
+- AC-6 (FR-4): When `luabots --seed abc idle.lua idle.lua`, then stdout is empty and the exit code is 2.
+- AC-7 (FR-1, FR-5, FR-6, FR-8, manual): When `luabots --seed 1 bots/hunter.lua bots/patrol.lua`, then a window titled `LuaBots` opens, stdout is `seed: 1`, and running it again shows the same arena.
+- AC-8 (FR-9): The scale function gives scale 1 and offset (0, 0) for a 1280 × 960 window, scale 0.5 and offset (0, 60) for a 640 × 600 window, and scale 2 and offset (220, 0) for a 3000 × 1920 window (unit test).
+- AC-9 (FR-10, FR-17): The time-left function gives `3:00` for 0 frames simulated, `2:59` for 20, `0:01` for 3599 and `0:00` for 3600 (unit test). Manual: the clock on screen counts down one second per real second.
+- AC-10 (FR-12, FR-13, FR-14, FR-15, FR-16, manual): During the match of AC-7, obstacles, robots with angle line, ID and HP bar, and bullets of two sizes are visible; a destroyed robot is replaced by a short explosion.
+- AC-11 (FR-18): The robot-line function gives `#1 hunter.lua HP 80 (you)` for the living player robot loaded from `bots/hunter.lua` with 80 HP, and `#2 patrol.lua destroyed` for destroyed robot 2 loaded from `bots/patrol.lua` (unit test).
+- AC-12 (FR-19, FR-20): The banner function gives the banner of each row of the FR-19 table (unit test). Manual: after the player's robot is destroyed, `GAME OVER` shows while the other robots keep fighting.
+- AC-13 (FR-7, FR-11, manual): When `luabots specs/battle/error-always.lua bots/sitting-duck.lua`, then stderr gets `robot 1: frame 0: boom` once, and pressing Escape closes the window with exit code 0.
+
+## Out of Scope
+- Any change to the match rules of Battle.
+- A layout file option.
+- Sound, sprites or image assets.
+- Pausing, restarting or changing the speed of a match.
+- Choosing or editing Lua files inside the window.
+- Online play, user accounts and rankings.

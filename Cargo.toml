@@ -1,0 +1,8 @@
+[package]
+name = "luabots"
+version = "0.1.0"
+edition = "2024"
+description = "2D pixel simulation game: control bots with Lua and beat opponents"
+license = "MIT"
+
+[dependencies]
