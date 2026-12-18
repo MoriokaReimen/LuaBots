@@ -20,4 +20,4 @@ Build them in the order listed: the game window runs the battle engine, and the 
 
 * [Battle](battle/requirement.md) - Run one match between 2 to 8 Lua-controlled robots without a window and print the result.
 * [Game window](game-window/requirement.md) - The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.
-* [Code editor](code-editor/requirement.md) - Edit, build, save and load the player's Lua code inside the game window and start a match with it.
+* [Code editor](code-editor/requirement.md) - Edit the player's Lua code with syntax highlighting and automatic formatting inside the game window, build, save and load it, and start a match with it.
