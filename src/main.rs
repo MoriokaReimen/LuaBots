@@ -1,19 +1,23 @@
-//! `luabots`: the game window with the Welcome Page, the (interim) Code
-//! editor screen and live matches (see `specs/game-window/requirement.md`).
+//! `luabots`: the game window with the Welcome Page, the Code editor screen
+//! and live matches (see `specs/game-window/requirement.md` and
+//! `specs/code-editor/requirement.md`).
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
 mod cards;
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use luabots::arena::{self, FIELD_HEIGHT, FIELD_WIDTH, ROBOT_RADIUS};
 use luabots::battle::{BulletKind, FRAME_SECONDS, Match, Robot, START_HP, VIEW_RADIUS};
-use luabots::hud;
 use luabots::script::Script;
+use luabots::{editor, hud};
 use macroquad::prelude::*;
+use macroquad::ui::widgets::Editbox;
+use macroquad::ui::{Skin, hash, root_ui};
 
 /// Height of the seed and clock line, in field units (FR-17).
 const TEXT_SIZE: f64 = 24.0;
@@ -21,9 +25,10 @@ const TEXT_SIZE: f64 = 24.0;
 const BANNER_SIZE: u16 = 96;
 
 /// File name and built-in Lua code of each robot in ID order (FR-29). The
-/// first entry is the player's template.
+/// first entry is the player's template; a match uses the editor's code
+/// instead.
 const BOTS: [(&str, &str); 4] = [
-    ("player.lua", include_str!("../bots/template.lua")),
+    (editor::FILE_NAME, editor::TEMPLATE),
     ("hunter.lua", include_str!("../bots/hunter.lua")),
     ("patrol.lua", include_str!("../bots/patrol.lua")),
     ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
@@ -42,6 +47,11 @@ const DARK: Color = Color::new(0.08, 0.08, 0.1, 1.0);
 /// Fill color of a button, and of one under the mouse.
 const BUTTON: Color = Color::new(0.2, 0.22, 0.3, 1.0);
 const BUTTON_HOT: Color = Color::new(0.3, 0.36, 0.55, 1.0);
+/// Background and text color of the edit area (Code editor FR-1).
+const EDIT_BACK: Color = Color::new(0.1, 0.11, 0.14, 1.0);
+const EDIT_TEXT: Color = Color::new(0.88, 0.9, 0.92, 1.0);
+/// Text size of the Code editor screen, in field units.
+const EDITOR_TEXT: f32 = 28.0;
 
 /// The color of robot `id` in view circles and status cards: blue for the
 /// player (robot 1), red for every enemy (FR-31, FR-37).
@@ -199,18 +209,17 @@ struct Playing {
 }
 
 impl Playing {
-    /// Starts a new match (FR-29): `player_code` is the Lua code of robot 1,
+    /// Starts a new match (FR-29): `player` is the loaded code of robot 1,
     /// the enemies are the built-in robots, and the arena is the one of
     /// `seed` (FR-6).
     ///
-    /// Returns the load message of the first robot whose code fails to load.
-    fn start(player_code: &str, seed: u64) -> Result<Self, String> {
-        let scripts = (1..)
-            .zip(BOTS)
-            .map(|(id, (name, code))| {
-                let code = if id == 1 { player_code } else { code };
-                Script::from_source(name, code, seed, id)
-            })
+    /// Returns the load message of the first enemy whose code fails to load.
+    fn start(player: Script, seed: u64) -> Result<Self, String> {
+        let enemies = (2..)
+            .zip(&BOTS[1..])
+            .map(|(id, (name, code))| Script::from_source(name, code, seed, id));
+        let scripts = std::iter::once(Ok(player))
+            .chain(enemies)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             game: Match::new(scripts, arena::generate(seed, BOTS.len())),
@@ -239,12 +248,17 @@ impl Playing {
 /// `seed` is the seed of every match of this run.
 async fn run(seed: u64) {
     let sprites = Sprites::load();
+    // Lives across the screens and matches (Code editor FR-3 to FR-5).
+    let mut code = Code {
+        text: editor::start_code(Path::new(".")),
+        status: String::new(),
+    };
     let mut screen = Some(Screen::Welcome);
     while let Some(current) = screen {
         clear_background(BLACK);
         screen = match current {
             Screen::Welcome => welcome(&sprites.welcome),
-            Screen::Editor => editor(seed),
+            Screen::Editor => code.screen(seed),
             Screen::Match(playing) => play(playing, seed, &sprites),
         };
         next_frame().await;
@@ -273,29 +287,108 @@ fn welcome(picture: &Texture2D) -> Option<Screen> {
     }
 }
 
-/// Draws the interim Code editor screen (FR-28) and returns the next
-/// screen, `None` to end the command (FR-27).
-///
-/// The Code editor feature replaces this screen: it only has to pass the
-/// player's code to [`Playing::start`] instead of the template.
-fn editor(seed: u64) -> Option<Screen> {
-    let scale = View::current().scale;
-    let (center, height) = (screen_width() / 2.0, screen_height());
-    centered_text("Code editor", center, height * 0.4, 96.0 * scale);
-    let play = button("Play", center, height * 0.6, 48.0 * scale);
-    if is_key_pressed(KeyCode::Escape) {
-        return None;
+/// The player's code and the status line of the Code editor (Code editor
+/// FR-3, FR-5).
+struct Code {
+    text: String,
+    status: String,
+}
+
+impl Code {
+    /// Draws the Code editor screen (Code editor FR-1, FR-2) and returns the
+    /// next screen, `None` to end the command (FR-27). `seed` is the seed of
+    /// the run.
+    fn screen(&mut self, seed: u64) -> Option<Screen> {
+        let size = EDITOR_TEXT * View::current().scale;
+        let row = size * 3.0;
+        let labels = ["Build", "Save", "Load", "Play"];
+        let clicked = (0u8..)
+            .zip(labels)
+            .map(|(n, label)| button(label, size * (4.0 + 7.0 * f32::from(n)), row / 2.0, size))
+            .position(|clicked| clicked);
+        let area = vec2(screen_width(), screen_height() - row - size * 2.0);
+        edit_area(&mut self.text, vec2(0.0, row), area, size);
+        draw_text(
+            &self.status,
+            size / 2.0,
+            screen_height() - size / 2.0,
+            size,
+            WHITE,
+        );
+        if is_key_pressed(KeyCode::Escape) {
+            return None;
+        }
+        let dir = Path::new(".");
+        match clicked {
+            Some(0) => self.status = build_status(editor::build(&self.text, seed).map(drop)),
+            Some(1) => self.status = editor::save(dir, &self.text),
+            Some(2) => self.load(dir),
+            Some(3) => return Some(self.play(seed)),
+            _ => {}
+        }
+        Some(Screen::Editor)
     }
-    if !(play || is_key_pressed(KeyCode::Enter)) {
-        return Some(Screen::Editor);
+
+    /// `Load` (Code editor FR-8): the code stays when the file cannot be read.
+    fn load(&mut self, dir: &Path) {
+        self.status = match editor::load(dir) {
+            Ok(text) => {
+                self.text = text;
+                editor::LOADED.to_string()
+            }
+            Err(message) => message,
+        };
     }
-    match Playing::start(BOTS[0].1, seed) {
-        Ok(playing) => Some(Screen::Match(playing)),
-        Err(message) => {
-            eprintln!("error: {message}");
-            Some(Screen::Editor)
+
+    /// `Play` (Code editor FR-9): the match with the built code, or the
+    /// Code editor with the failure message in the status line.
+    fn play(&mut self, seed: u64) -> Screen {
+        let built = editor::build(&self.text, seed);
+        match built.and_then(|player| Playing::start(player, seed)) {
+            Ok(playing) => {
+                self.status = editor::BUILD_OK.to_string();
+                Screen::Match(playing)
+            }
+            Err(message) => {
+                self.status = message;
+                Screen::Editor
+            }
         }
     }
+}
+
+/// The status line of a build `result` (Code editor FR-6).
+fn build_status(result: Result<(), String>) -> String {
+    result.map_or_else(|message| message, |()| editor::BUILD_OK.to_string())
+}
+
+/// Draws the edit area at window position `pos` with window size `size`
+/// and lets the player edit `text` in it, in a text of size `font_size`
+/// (Code editor FR-2).
+fn edit_area(text: &mut String, pos: Vec2, size: Vec2, font_size: f32) {
+    let mut ui = root_ui();
+    let style = ui
+        .style_builder()
+        .font_size(font_size as u16)
+        .text_color(EDIT_TEXT)
+        .color(EDIT_BACK)
+        .color_hovered(EDIT_BACK)
+        .color_clicked(EDIT_BACK)
+        .color_inactive(EDIT_BACK)
+        .color_selected(BUTTON_HOT)
+        .build();
+    let skin = Skin {
+        editbox_style: style,
+        scroll_width: font_size,
+        ..ui.default_skin()
+    };
+    let id = hash!();
+    // The edit area is the only thing that takes keys, so it always has the
+    // keyboard: a click on a button must not take it away.
+    ui.set_input_focus(id);
+    ui.push_skin(&skin);
+    Editbox::new(id, size).position(pos).ui(&mut ui, text);
+    ui.pop_skin();
 }
 
 /// Advances and draws the match `playing` (FR-10, FR-11, FR-21) and returns
