@@ -3,7 +3,7 @@ type: Requirement
 title: Game window
 description: Show one match live in a window, with the player's robot fighting the other Lua-controlled robots.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T22:40:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T23:00:00Z" }
 ---
 
 # Game window
@@ -34,11 +34,11 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 - FR-11: When the match has ended, the final state stays on screen until the player closes the window or presses Escape. The command then exits with code 0. Closing the window or pressing Escape during the match also exits with code 0.
 
 ### Drawing
-- FR-12: Each obstacle is drawn as a filled rectangle.
-- FR-13: Each living robot is drawn as a filled circle of radius 16 with a line from its center to its edge showing its angle. The player's robot has a different color from the enemies.
+- FR-12: The field is covered with the floor sprite, repeated every 64 field units. Each obstacle is covered with the wall sprite, repeated every 32 field units from its top-left corner and cut at its right and bottom edges, with a dark outline.
+- FR-13: Each living robot is drawn as a 32 × 32 sprite centered on the robot and rotated to its angle (the sprite faces right at angle 0). The player's robot uses `robot-player.png` (blue) and every enemy uses `robot-enemy.png` (red).
 - FR-14: Each living robot has its ID drawn beside it and a bar above it whose filled part is `hp / 100` of its length. When the bar above the robot would be outside the field, it is drawn below the robot instead.
-- FR-15: Each bullet is drawn as a filled circle: radius 4 for the cannon, radius 2 for the machine gun.
-- FR-16: When a robot is destroyed, an explosion (a circle that grows from radius 16 to radius 48) is drawn at its last position for the next 10 match frames. When the match ends during those frames, the explosion still finishes at the same speed (one step per 0.05 seconds) and then disappears.
+- FR-15: Each bullet is drawn as a sprite centered on it: `shell.png` at 8 × 8 for the cannon, `round.png` at 4 × 4 for the machine gun.
+- FR-16: When a robot is destroyed, an explosion (a circle that grows from radius 16 to radius 48) is drawn at its last position for the next 10 match frames. It is drawn with `explosion.png`, a row of five 32 × 32 pictures, as a square whose side is twice the radius. Picture `floor((radius − 16) × 5 / 32)` (0 to 4, never more than 4) is used. When the match ends during those frames, the explosion still finishes at the same speed (one step per 0.05 seconds) and then disappears.
 
 ### Texts
 - FR-17: The top-left corner shows `seed <N>` and the time left as `<m>:<ss>`. The time left is `ceil((3600 − frames simulated) / 20)` seconds, so it starts at `3:00` and ends at `0:00`.
@@ -55,6 +55,8 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
   | Match ended with a draw that does not include robot 1 | `GAME OVER` |
   | Match ended with no survivors | `GAME OVER` |
 - FR-21: The texts of FR-17 to FR-19 are drawn above the obstacles but below the robots, explosions and bullets, so that no text hides them.
+- FR-22: Sprites are PNG files in `assets/`. They are built into the binary, so the game runs from any directory. They are scaled without smoothing, so pixels stay sharp.
+- FR-23: Each text is drawn with a dark shadow, one pixel down and right, so that it can be read on the floor.
 - FR-20: After the player's robot is destroyed, the match keeps running and stays on screen until it ends.
 
 ## Acceptance Criteria
@@ -70,7 +72,8 @@ Where such an AC names a pure function, a unit test of that function covers it.
 - AC-7 (FR-1, FR-5, FR-6, FR-8, manual): When `luabots --seed 1 bots/hunter.lua bots/patrol.lua`, then a window titled `LuaBots` opens, stdout is `seed: 1`, and running it again shows the same arena.
 - AC-8 (FR-9): The scale function gives scale 1 and offset (0, 0) for a 1280 × 960 window, scale 0.5 and offset (0, 60) for a 640 × 600 window, and scale 2 and offset (220, 0) for a 3000 × 1920 window (unit test).
 - AC-9 (FR-10, FR-17): The time-left function gives `3:00` for 0 frames simulated, `2:59` for 20, `0:01` for 3599 and `0:00` for 3600 (unit test). Manual: the clock on screen counts down one second per real second.
-- AC-10 (FR-12, FR-13, FR-14, FR-15, FR-16, manual): During the match of AC-7, obstacles, robots with angle line, ID and HP bar, and bullets of two sizes are visible; a destroyed robot is replaced by a short explosion.
+- AC-10 (FR-12, FR-13, FR-14, FR-15, FR-16, FR-22, FR-23, manual): During the match of AC-7, the floor, brick obstacles, a blue player robot and red enemy robots that turn with their angle, ID and HP bar, and bullets of two sizes are visible with sharp pixels; a destroyed robot is replaced by a short explosion.
+- AC-15 (FR-16): The explosion-picture function gives 0 for radius 16, 2 for radius 32, 4 for radius 44.8 and 4 for radius 48 (unit test).
 - AC-14 (FR-14, FR-16, FR-21, manual): A robot at the top edge of the field shows its bar below it; a robot that moves over a text stays fully visible; the explosion of the last robot destroyed in a match disappears within a second.
 - AC-11 (FR-18): The robot-line function gives `#1 hunter.lua HP 80 (you)` for the living player robot loaded from `bots/hunter.lua` with 80 HP, and `#2 patrol.lua destroyed` for destroyed robot 2 loaded from `bots/patrol.lua` (unit test).
 - AC-12 (FR-19, FR-20): The banner function gives the banner of each row of the FR-19 table (unit test). Manual: after the player's robot is destroyed, `GAME OVER` shows while the other robots keep fighting.
@@ -79,7 +82,7 @@ Where such an AC names a pure function, a unit test of that function covers it.
 ## Out of Scope
 - Any change to the match rules of Battle.
 - A layout file option.
-- Sound, sprites or image assets.
+- Sound.
 - Pausing, restarting or changing the speed of a match.
 - Choosing or editing Lua files inside the window.
 - Online play, user accounts and rankings.

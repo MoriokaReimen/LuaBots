@@ -85,6 +85,16 @@ pub fn explosion_radius(frames: u32, destroyed_at: u32) -> Option<f64> {
     (age < 10).then(|| ROBOT_RADIUS + 32.0 * f64::from(age) / 9.0)
 }
 
+/// The picture of `explosion.png` used for an explosion (FR-16).
+///
+/// `radius` is the explosion radius (16 to 48). Returns the index of the
+/// picture in the row of five: `floor((radius − 16) × 5 / 32)`, never more
+/// than 4 (and 0 for a radius below 16).
+pub fn explosion_picture(radius: f64) -> usize {
+    // A float-to-integer cast saturates, so a negative value gives 0.
+    (((radius - ROBOT_RADIUS) * 5.0 / 32.0) as usize).min(4)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +122,14 @@ mod tests {
         assert_eq!(explosion_radius(16, 5), None);
         let mid = explosion_radius(10, 5).expect("still exploding");
         assert!(16.0 < mid && mid < 48.0);
+    }
+
+    #[test]
+    fn fr_16_explosion_picture_values_of_ac_15() {
+        assert_eq!(explosion_picture(16.0), 0);
+        assert_eq!(explosion_picture(32.0), 2);
+        assert_eq!(explosion_picture(44.8), 4);
+        assert_eq!(explosion_picture(48.0), 4);
     }
 
     #[test]
