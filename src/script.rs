@@ -69,6 +69,25 @@ impl Script {
     /// while running, or does not define a global function `update`.
     pub fn load(path: &str, seed: u64, id: u32) -> Result<Self, String> {
         let source = std::fs::read(path).map_err(|_| format!("{path}: cannot read file"))?;
+        Self::from_bytes(path, &source, seed, id)
+    }
+
+    /// Like [`Self::load`], but takes the Lua code as text instead of reading
+    /// a file (the built-in robots of the game window, Game window FR-29).
+    ///
+    /// `name` stands for the path in messages (e.g. `player.lua`) and
+    /// `source` is the Lua code; `seed` and `id` are as in [`Self::load`].
+    ///
+    /// # Errors
+    /// Returns the same messages as [`Self::load`], starting with `<name>: `,
+    /// except that there is no file to read.
+    pub fn from_source(name: &str, source: &str, seed: u64, id: u32) -> Result<Self, String> {
+        Self::from_bytes(name, source.as_bytes(), seed, id)
+    }
+
+    /// Creates the Lua state and runs the chunk `source`, named `path` in
+    /// messages; the shared part of [`Self::load`] and [`Self::from_source`].
+    fn from_bytes(path: &str, source: &[u8], seed: u64, id: u32) -> Result<Self, String> {
         let libraries =
             StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::COROUTINE | StdLib::UTF8;
         let lua = Lua::new_with(libraries, LuaOptions::default())
@@ -78,7 +97,7 @@ impl Script {
             ticks: Rc::default(),
         };
         script
-            .run(|| script.start(path, &source, seed, id))
+            .run(|| script.start(path, source, seed, id))
             .map_err(|message| format!("{path}: {message}"))?;
         Ok(script)
     }
@@ -427,6 +446,44 @@ mod tests {
     #[test]
     fn fr_36_first_line_with_crlf() {
         assert_eq!(first_line("boom\r\nmore\r\n"), "boom");
+    }
+
+    /// `Script::from_source` reduced to "loaded" or its error message.
+    fn source_result(name: &str, source: &str) -> Result<(), String> {
+        Script::from_source(name, source, 1, 1).map(|_| ())
+    }
+
+    #[test]
+    fn game_window_ac_22_built_in_bots_load_from_source() {
+        let bots = [
+            ("player.lua", include_str!("../bots/template.lua")),
+            ("hunter.lua", include_str!("../bots/hunter.lua")),
+            ("patrol.lua", include_str!("../bots/patrol.lua")),
+            ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
+        ];
+        for (id, (name, source)) in (1..).zip(bots) {
+            let loaded = Script::from_source(name, source, 1, id);
+            assert_eq!(loaded.err(), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn from_source_accepts_crlf_and_no_trailing_newline() {
+        let source = "function update(input)\r\n  return {}\r\nend";
+        assert_eq!(source_result("player.lua", source), Ok(()));
+    }
+
+    #[test]
+    fn from_source_without_update_names_the_source() {
+        let message = "player.lua: function 'update' is not defined".to_string();
+        assert_eq!(source_result("player.lua", ""), Err(message.clone()));
+        assert_eq!(source_result("player.lua", " \n\t\n"), Err(message));
+    }
+
+    #[test]
+    fn from_source_reports_a_syntax_error_with_the_name() {
+        let message = source_result("player.lua", "function update(").expect_err("no load");
+        assert!(message.starts_with("player.lua: "), "{message}");
     }
 
     fn parts(texts: &[&str]) -> Vec<String> {

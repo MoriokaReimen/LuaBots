@@ -19,4 +19,4 @@ Each feature has its own directory with a `requirement.md`.
 Build them in the order listed: the game window runs the battle engine.
 
 * [Battle](battle/requirement.md) - Run one match between 2 to 8 Lua-controlled robots without a window and print the result.
-* [Game window](game-window/requirement.md) - Show one match live in a window, with the player's robot fighting the other Lua-controlled robots.
+* [Game window](game-window/requirement.md) - The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.

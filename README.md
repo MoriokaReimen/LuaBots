@@ -5,17 +5,19 @@ A 2D game in which robots controlled by Lua scripts fight each other.
 ## Play
 
 ```sh
-cargo run --release -- [--seed <N>] <your.lua> <enemy.lua>...
+cargo run --release -- [--seed <N>]
 ```
 
-Give 2 to 8 Lua files. The first one controls your robot; the others are enemies.
-Sample bots are in `bots/`:
+The game opens with a Welcome Page. `Start Game` opens the code editor, and `Play` starts a match:
+your robot (blue) against the three sample bots in `bots/` (red).
+Press Escape in a match to go back to the editor; press Escape there to quit.
+The same `--seed` gives the same arena.
+
+To run a match between any 2 to 8 Lua files without a window:
 
 ```sh
-cargo run --release -- bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua
+cargo run --release --bin luabots-sim -- bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua
 ```
-
-Press Escape to quit. The same `--seed` gives the same arena.
 
 ## Write a bot
 
