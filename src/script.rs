@@ -5,7 +5,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use mlua::chunk::ChunkMode;
-use mlua::{Error, Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
+use mlua::{
+    Error, Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, Variadic, VmState,
+};
 
 use crate::arena::{FIELD_HEIGHT, FIELD_WIDTH, Obstacle, point_rect_distance};
 use crate::battle::{Bullet, Match, Robot, VIEW_RADIUS, Weapon};
@@ -20,11 +22,12 @@ const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
 /// functions a script cannot install `__close` or `__gc` handlers, and
 /// without `pcall` and `xpcall` it cannot catch the instruction-limit error,
 /// so nothing runs outside the limit.
-const FORBIDDEN: [&str; 9] = [
+/// `coroutine.resume` does return a limit error, but the count is not reset, so
+/// the script is stopped again within the next hook interval (FR-49).
+const FORBIDDEN: [&str; 8] = [
     "load",
     "loadfile",
     "dofile",
-    "print",
     "collectgarbage",
     "setmetatable",
     "getmetatable",
@@ -66,7 +69,8 @@ impl Script {
     /// while running, or does not define a global function `update`.
     pub fn load(path: &str, seed: u64, id: u32) -> Result<Self, String> {
         let source = std::fs::read(path).map_err(|_| format!("{path}: cannot read file"))?;
-        let libraries = StdLib::MATH | StdLib::STRING | StdLib::TABLE;
+        let libraries =
+            StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::COROUTINE | StdLib::UTF8;
         let lua = Lua::new_with(libraries, LuaOptions::default())
             .map_err(|error| format!("{path}: {error}"))?;
         let script = Self {
@@ -94,29 +98,65 @@ impl Script {
         }
     }
 
-    /// Removes the forbidden globals (FR-33), seeds `math.random` (FR-35)
-    /// and sets the memory and instruction limits (FR-37, FR-38).
+    /// Removes the forbidden globals (FR-33), installs `print` (FR-48),
+    /// seeds `math.random` (FR-35) and sets the memory and instruction
+    /// limits (FR-37, FR-38, FR-49).
     fn sandbox(&self, seed: u64, id: u32) -> mlua::Result<()> {
         let globals = self.lua.globals();
         for name in FORBIDDEN {
             globals.raw_set(name, Value::Nil)?;
         }
+        self.install_print(id)?;
         let math: Table = globals.get("math")?;
         // Wrapping the seed into Lua's signed integer keeps all 64 bits.
         math.get::<Function>("randomseed")?
             .call::<()>((seed.cast_signed(), id))?;
+        self.limit()
+    }
+
+    /// Sets the global `print` to the function of FR-48 for robot `id`.
+    fn install_print(&self, id: u32) -> mlua::Result<()> {
+        let globals = self.lua.globals();
+        // Captured here, so a script that replaces `tostring` cannot change `print`.
+        let tostring: Function = globals.get("tostring")?;
+        let print = self.lua.create_function(move |_, args: Variadic<Value>| {
+            let text = |arg| Ok(tostring.call::<mlua::LuaString>(arg)?.to_string_lossy());
+            let parts: Vec<String> = args.into_iter().map(text).collect::<mlua::Result<_>>()?;
+            eprintln!("{}", print_line(id, &parts));
+            Ok(())
+        })?;
+        globals.raw_set("print", print)
+    }
+
+    /// Sets the memory and instruction limits (FR-37, FR-38, FR-49).
+    fn limit(&self) -> mlua::Result<()> {
+        self.charge_coroutines()?;
         self.lua.set_memory_limit(MEMORY_LIMIT)?;
         let ticks = Rc::clone(&self.ticks);
-        self.lua.set_hook(
+        // The global hook, not `set_hook`: mlua drops a per-thread hook in a
+        // coroutine the script creates, which would then run uncounted (FR-49).
+        self.lua.set_global_hook(
             HookTriggers::new().every_nth_instruction(HOOK_INTERVAL),
-            move |_, _| {
-                ticks.set(ticks.get() + 1);
-                if ticks.get() > HOOK_LIMIT {
-                    return Err(Error::runtime("instruction limit exceeded"));
-                }
-                Ok(VmState::Continue)
-            },
+            move |_, _| tick(&ticks).map(|()| VmState::Continue),
         )
+    }
+
+    /// Makes `coroutine.create` and `coroutine.wrap` cost one hook run each
+    /// (FR-49). Lua counts the instructions to the next hook run per
+    /// coroutine, so without this a script could run almost `HOOK_INTERVAL`
+    /// uncounted instructions in each of many short coroutines.
+    fn charge_coroutines(&self) -> mlua::Result<()> {
+        let coroutine: Table = self.lua.globals().get("coroutine")?;
+        for name in ["create", "wrap"] {
+            let original: Function = coroutine.get(name)?;
+            let ticks = Rc::clone(&self.ticks);
+            let charged = self.lua.create_function(move |_, body: Value| {
+                tick(&ticks)?;
+                original.call::<Value>(body)
+            })?;
+            coroutine.raw_set(name, charged)?;
+        }
+        Ok(())
     }
 
     /// Calls `update(input)` for the robot at `index` of `game` (FR-39, FR-40).
@@ -144,6 +184,15 @@ impl Script {
         }
         result.map_err(|error| error_message(&error))
     }
+}
+
+/// Counts one hook run; fails once the call is over the limit of FR-37.
+fn tick(ticks: &Cell<u32>) -> mlua::Result<()> {
+    ticks.set(ticks.get() + 1);
+    if ticks.get() > HOOK_LIMIT {
+        return Err(Error::runtime("instruction limit exceeded"));
+    }
+    Ok(())
 }
 
 /// The message of FR-7, FR-36 and FR-38 for a Lua error.
@@ -328,6 +377,18 @@ pub fn first_line(message: &str) -> &str {
     message.lines().next().unwrap_or("")
 }
 
+/// The stderr line of one `print` call of a script (FR-48).
+///
+/// `id` is the robot's ID and `parts` are the arguments, each already turned
+/// to text as `tostring` does. Returns `robot <id>: <text>` without a line
+/// ending, where `<text>` is the parts joined with single tab characters and
+/// cut before its first line feed. No parts give an empty `<text>`.
+pub fn print_line(id: u32, parts: &[String]) -> String {
+    let text = parts.join("\t");
+    let text = text.split('\n').next().unwrap_or_default();
+    format!("robot {id}: {text}")
+}
+
 /// Turns a number key of the `update` result into a usable value (FR-39).
 ///
 /// `value` is `None` when the key is missing or is not a Lua number. `None`
@@ -366,6 +427,43 @@ mod tests {
     #[test]
     fn fr_36_first_line_with_crlf() {
         assert_eq!(first_line("boom\r\nmore\r\n"), "boom");
+    }
+
+    fn parts(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|t| (*t).to_string()).collect()
+    }
+
+    #[test]
+    fn fr_48_print_line_joins_the_parts_with_tabs() {
+        assert_eq!(print_line(1, &parts(&["hello"])), "robot 1: hello");
+        assert_eq!(
+            print_line(8, &parts(&["1", "nil", "true"])),
+            "robot 8: 1\tnil\ttrue"
+        );
+    }
+
+    #[test]
+    fn fr_48_print_line_without_arguments_has_an_empty_text() {
+        assert_eq!(print_line(2, &[]), "robot 2: ");
+        assert_eq!(print_line(2, &parts(&[""])), "robot 2: ");
+    }
+
+    #[test]
+    fn fr_48_print_line_keeps_whitespace() {
+        assert_eq!(print_line(1, &parts(&["  ", " "])), "robot 1:   \t ");
+    }
+
+    #[test]
+    fn fr_48_print_line_is_cut_before_the_first_line_feed() {
+        assert_eq!(print_line(1, &parts(&["first\nsecond"])), "robot 1: first");
+        assert_eq!(print_line(1, &parts(&["a", "b\nc", "d"])), "robot 1: a\tb");
+        assert_eq!(print_line(1, &parts(&["\nrest"])), "robot 1: ");
+    }
+
+    #[test]
+    fn fr_48_print_line_keeps_a_carriage_return_before_the_line_feed() {
+        // FR-48 cuts at the line feed only.
+        assert_eq!(print_line(1, &parts(&["a\r\nb"])), "robot 1: a\r");
     }
 
     #[test]

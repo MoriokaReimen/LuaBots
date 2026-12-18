@@ -17,14 +17,14 @@ function update(input)
   -- Blocked on the way to an enemy (an obstacle is between us): go around for 3 seconds
   local stuck = last_x and (me.x - last_x) ^ 2 + (me.y - last_y) ^ 2 < 1
   last_x, last_y = me.x, me.y
-  if stuck and target and best > 40 ^ 2 then detour, wait = 60, 0 end
+  if stuck and target and best > 56 ^ 2 then detour, wait = 60, 0 end
   detour = (detour or 0) - 1
 
   if not target or detour > 0 then
     -- Search: head for a random point; pick a new one on arrival or after 10 seconds
     wait = (wait or 0) - 1
     if wait <= 0 or (goal_x - me.x) ^ 2 + (goal_y - me.y) ^ 2 < 100 ^ 2 then
-      goal_x, goal_y, wait = math.random(100, 1180), math.random(100, 860), 200
+      goal_x, goal_y, wait = math.random(100, input.field.width - 100), math.random(100, input.field.height - 100), 200
     end
     return { throttle = 100, turn = turn_to(me, goal_x, goal_y) }
   end

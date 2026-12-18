@@ -3,7 +3,7 @@ type: Requirement
 title: Battle
 description: Run one match between 2 to 8 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T15:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T23:30:00Z" }
 ---
 
 # Battle
@@ -37,14 +37,14 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-9: Top-level code that exceeds a limit of FR-37 or FR-38 gives `error: <path>: instruction limit exceeded` or `error: <path>: memory limit exceeded`.
 
 ### Arena
-- FR-10: The field is 1280 wide and 960 high. The origin is the top-left corner, x grows to the right and y grows downward. Angles are radians; 0 points to +x and positive angles turn toward +y (clockwise on screen). A robot's angle is always kept in the range 0 ≤ angle < 2π.
-- FR-11: A robot is a circle of radius 16. An obstacle is an axis-aligned rectangle given by its top-left corner, width and height. A bullet is a point.
+- FR-10: The field is 1920 wide and 1440 high. The origin is the top-left corner, x grows to the right and y grows downward. Angles are radians; 0 points to +x and positive angles turn toward +y (clockwise on screen). A robot's angle is always kept in the range 0 ≤ angle < 2π.
+- FR-11: A robot is a circle of radius 24. An obstacle is an axis-aligned rectangle given by its top-left corner, width and height. A bullet is a point.
 - FR-12: With `--layout <FILE>`, the arena comes from the file. Each line is `robot <x> <y> <angle>` or `obstacle <x> <y> <width> <height>`, with decimal numbers separated by spaces or tabs. Blank lines and lines starting with `#` are ignored; leading and trailing whitespace and a carriage return at the end of a line are ignored. The n-th `robot` line gives the start position and angle of robot n. Positions are used as given, without any check for overlaps.
 - FR-13: A layout file that cannot be read gives `error: <path>: cannot read file`. Any other line gives `error: <path>:<line number>: invalid layout line` (line numbers start at 1; the first bad line is reported). A robot line count that differs from the number of Lua files gives `error: <path>: expected <n> robot lines, found <m>`. All three follow contract C-2 and are checked before the Lua files are loaded.
 - FR-14: Without `--layout`, the arena is generated from the seed: the same seed and the same number of robots always give the same arena.
 - FR-15: A generated arena has 5 to 10 obstacles. Each obstacle has integer `x`, `y`, `width` and `height`, with width and height from 40 to 160.
 - FR-16: In a generated arena, every obstacle is at least 48 away from each field edge, and the distance between any two obstacles (the shortest distance between their rectangles) is at least 48.
-- FR-17: In a generated arena, every robot starts with integer coordinates, with 16 ≤ x ≤ 1264 and 16 ≤ y ≤ 944, at a distance of at least 16 from every obstacle (measured from the robot's center to the nearest point of the rectangle), and at least 200 from every other robot (center to center).
+- FR-17: In a generated arena, every robot starts with integer coordinates, with 24 ≤ x ≤ 1896 and 24 ≤ y ≤ 1416, at a distance of at least 24 from every obstacle (measured from the robot's center to the nearest point of the rectangle), and at least 200 from every other robot (center to center).
 - FR-18: In a generated arena, every robot's start angle is chosen from the seed, in the range 0 ≤ angle < 2π.
 
 ### Frames
@@ -59,7 +59,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 ### Movement
 - FR-20: `turn` (−100 to 100) changes the robot's angle by `turn / 100 × π/20` radians in the frame.
 - FR-21: `throttle` (0 to 100) sets the forward speed to `throttle` units per second along the robot's angle (after turning), so the robot moves `throttle × 0.05` units in the frame.
-- FR-22: The move is applied one axis at a time, x first and then y. The new coordinate is first limited so the robot stays inside the field (16 ≤ x ≤ 1264, 16 ≤ y ≤ 944). If the robot at the new coordinate would overlap an obstacle (distance from its center to the nearest point of the rectangle is less than 16) or another living robot at its current position (center distance less than 32), that axis keeps its old coordinate. There is no collision damage.
+- FR-22: The move is applied one axis at a time, x first and then y. The new coordinate is first limited so the robot stays inside the field (24 ≤ x ≤ 1896, 24 ≤ y ≤ 1416). If the robot at the new coordinate would overlap an obstacle (distance from its center to the nearest point of the rectangle is less than 24) or another living robot at its current position (center distance less than 48), that axis keeps its old coordinate. There is no collision damage.
 - FR-23: While `boost` is `true` and boost is available, the speed of FR-21 is multiplied by 3 and the boost reserve goes down by 1 per frame. The reserve starts at 100 frames. In every frame in which the robot does not boost, the reserve grows by 0.5, up to 100.
 - FR-24: When the reserve reaches 0, boost is unavailable until the reserve is back at 100.
 
@@ -80,16 +80,18 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 
 ### Bullets
 - FR-30: In each frame, including the frame in which it was fired, a bullet travels the straight segment from its position to its position plus one frame of velocity. It stops at the first thing on that segment: a living robot other than its owner (the segment touches the robot's circle, at the robot's position after step 2) or an obstacle (the segment touches the rectangle). If a robot and an obstacle are equally near, the obstacle counts. A bullet that hits a robot deals its damage; a bullet that hits anything is removed. Obstacles are never damaged.
-- FR-31: A bullet that hit nothing and whose new position is outside the field (x < 0, x > 1280, y < 0 or y > 960) is removed.
+- FR-31: A bullet that hit nothing and whose new position is outside the field (x < 0, x > 1920, y < 0 or y > 1440) is removed.
 - FR-32: A robot starts with 100 HP. A robot whose HP is 0 or less after the damage of a frame is destroyed in that frame: it is removed, its `update` is never called again, and its bullets keep flying.
 
 ### Lua script
-- FR-33: A robot's script runs as Lua 5.4 in its own Lua state. The basic functions and the `math`, `string` and `table` libraries are available, except `load`, `loadfile`, `dofile`, `print`, `collectgarbage`, `setmetatable`, `getmetatable`, `pcall` and `xpcall`, which are `nil`. Without metatables and without a way to catch errors, a script cannot keep running after a limit of FR-37 or FR-38 has stopped it. `io`, `os`, `require`, `package`, `debug`, `coroutine` and `utf8` are `nil`.
+- FR-33: A robot's script runs as Lua 5.4 in its own Lua state. The basic functions and the `math`, `string`, `table`, `coroutine` and `utf8` libraries are available, except `load`, `loadfile`, `dofile`, `collectgarbage`, `setmetatable`, `getmetatable`, `pcall` and `xpcall`, which are `nil`. `print` is the function of FR-48. `io`, `os`, `require`, `package` and `debug` are `nil`.
 - FR-34: Global variables of a script keep their values from frame to frame.
 - FR-35: The sequence of `math.random` in a script is determined by the match seed and the robot's ID. The same Lua files, seed and arena always give the same report and the same stderr.
 - FR-36: When `update` raises an error, the robot does nothing in that frame (as if it returned an empty table) and the match continues. For the first such error of each robot, stderr gets the line `robot <id>: frame <n>: <message>`, where `<message>` is the first line of the Lua error message. Later errors of the same robot print nothing. The exit code is not affected.
 - FR-37: One call of `update` may run at most 1,000,000 Lua VM (virtual machine) instructions, counted in steps of 1,000. Exceeding it counts as an error of FR-36 with the message `instruction limit exceeded`.
 - FR-38: A robot's Lua state may use at most 16 MiB of memory. Exceeding it counts as an error of FR-36 with the message `memory limit exceeded`.
+- FR-48: `print(...)` writes one line to stderr: `robot <id>: <text>`, where `<text>` is the arguments, each turned to text as `tostring` does, joined with single tab characters and cut before its first line feed. It works in top-level code and in `update`. It is not an error of FR-36, and every call writes its line.
+- FR-49: The limits of FR-37 and FR-38 also count what runs inside a coroutine. `coroutine.resume` returns a limit error instead of raising it, but the instruction count is not reset, so a script that goes on after that is stopped again within the next 1,000 instructions and the call of `update` ends with the error of FR-37. Each call of `coroutine.create` or `coroutine.wrap` counts as 1,000 instructions, so a script cannot run uncounted code in many short coroutines.
 
 ### Output of `update`
 - FR-39: `update` returns a table with the optional keys `cannon`, `machine_gun`, `boost` (booleans, default `false`), `throttle` and `turn` (numbers, default 0). A boolean key counts as `true` only when its value is the boolean `true`. A number key with a value that is not a Lua number, or is NaN (not a number), counts as 0. `throttle` is limited to 0 to 100 and `turn` to −100 to 100. A return value that is not a table counts as an empty table.
@@ -100,7 +102,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
   | Key | Content |
   |---|---|
   | `frame` | index of the current frame (integer) |
-  | `field` | `{ width = 1280, height = 960 }` |
+  | `field` | `{ width = 1920, height = 1440 }` |
   | `view_radius` | `400` |
   | `self` | the robot itself: `id`, `x`, `y`, `vx`, `vy`, `angle`, `hp`, `boost_left` (the boost reserve in frames), `cannon` and `machine_gun` (each `{ ammo = <shots left>, wait = <frames until ready> }`, where `wait` is 0 when the weapon is ready in this frame) |
   | `enemies` | array of the other living robots in view, in ascending ID order; each has `id`, `x`, `y`, `vx`, `vy`, `angle`, `hp` |
@@ -154,17 +156,17 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-17 (FR-14): When `luabots-sim --seed 3 idle.lua idle.lua idle.lua idle.lua` is run twice, then both runs give the same stdout, and its first line is `seed: 3`.
 - AC-18 (FR-14): When `luabots-sim --seed 1 idle.lua idle.lua` and `luabots-sim --seed 2 idle.lua idle.lua` are run, then their `obstacle:` lines differ.
 - AC-19 (FR-15): For each seed from 1 to 5, when `luabots-sim --seed <seed>` is run with `idle.lua` eight times, then stdout has 5 to 10 `obstacle:` lines, every number in them is an integer, and every width and height is from 40 to 160.
-- AC-20 (FR-16): For the runs of AC-19, every obstacle has x ≥ 48, y ≥ 48, x + width ≤ 1232 and y + height ≤ 912, and the distance between any two obstacles is at least 48.
-- AC-21 (FR-17): For the runs of AC-19, stdout has 8 `robot` lines with `hp=100`, every x and y ends in `.00`, 16 ≤ x ≤ 1264, 16 ≤ y ≤ 944, every robot is at least 16 from every obstacle and at least 200 from every other robot.
+- AC-20 (FR-16): For the runs of AC-19, every obstacle has x ≥ 48, y ≥ 48, x + width ≤ 1872 and y + height ≤ 1392, and the distance between any two obstacles is at least 48.
+- AC-21 (FR-17): For the runs of AC-19, stdout has 8 `robot` lines with `hp=100`, every x and y ends in `.00`, 24 ≤ x ≤ 1896, 24 ≤ y ≤ 1416, every robot is at least 24 from every obstacle and at least 200 from every other robot.
 - AC-22 (FR-18): When `luabots-sim --seed 1 angle-probe.lua idle.lua`, then stderr is one line `robot 1: frame 0: <a>`, where `<a>` is a decimal number with 0 ≤ a ≤ 6.2832.
 
 ### Movement
 - AC-23 (FR-19, FR-21): Given `duel.layout`, `half-speed-20.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=150.00 y=300.00 angle=0.00`.
 - AC-24 (FR-10, FR-20): Given `duel.layout`, `turn-then-step.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=100.00 y=305.00 angle=1.57`.
-- AC-25 (FR-22): Given `wall.layout`, `drive.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=1264.00 y=300.00 angle=0.00`.
-- AC-26 (FR-22): Given `bump-robot.layout`, `drive.lua`, `idle.lua`, then the robot lines are `robot 1: hp=100 x=165.00 y=300.00 angle=0.00` and `robot 2: hp=100 x=200.00 y=300.00 angle=0.00`.
-- AC-27 (FR-22): Given `bump-obstacle.layout`, `drive.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=180.00 y=300.00 angle=0.00`.
-- AC-28 (FR-22): Given `slide.layout`, `drive-10.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=180.61 y=335.36 angle=0.79`.
+- AC-25 (FR-22): Given `wall.layout`, `drive.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=1896.00 y=300.00 angle=0.00`.
+- AC-26 (FR-22): Given `bump-robot.layout`, `drive.lua`, `idle.lua`, then the robot lines are `robot 1: hp=100 x=150.00 y=300.00 angle=0.00` and `robot 2: hp=100 x=200.00 y=300.00 angle=0.00`.
+- AC-27 (FR-22): Given `bump-obstacle.layout`, `drive.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=175.00 y=300.00 angle=0.00`.
+- AC-28 (FR-22): Given `slide.layout`, `drive-10.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=173.54 y=335.36 angle=0.79`.
 - AC-29 (FR-23, FR-24): Given `duel.layout`, `boost.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=260.00 y=300.00 angle=0.00`.
 - AC-30 (FR-23): Given `duel.layout`, `boost-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 20: 95.0`.
 
@@ -183,11 +185,11 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-35 (FR-27, FR-29, FR-32, FR-41): Given `three-in-line.layout`, `cannon-always.lua`, `idle.lua`, `idle.lua`, then stdout is:
   ```text
   seed: 0
-  frames: 1122
+  frames: 1121
   result: win 1
   robot 1: hp=100 x=100.00 y=300.00 angle=0.00
-  robot 2: destroyed at frame 419
-  robot 3: destroyed at frame 1121
+  robot 2: destroyed at frame 418
+  robot 3: destroyed at frame 1120
   ```
 - AC-36 (FR-27, FR-41): Given `duel.layout`, `mg-always.lua`, `idle.lua`, then stdout is:
   ```text
@@ -203,15 +205,15 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-40 (FR-28, FR-42): Given `face-off.layout`, `cannon-always.lua`, `cannon-always.lua`, then stdout is:
   ```text
   seed: 0
-  frames: 420
+  frames: 419
   result: no survivors
-  robot 1: destroyed at frame 419
-  robot 2: destroyed at frame 419
+  robot 1: destroyed at frame 418
+  robot 2: destroyed at frame 418
   ```
 - AC-41 (FR-31, FR-46): Given `near-wall.layout`, `bullet-count-5.lua`, `idle.lua`, then stderr is `robot 1: frame 5: 0 1 1 1 1 0`.
 
 ### Lua script
-- AC-42 (FR-33): Given `duel.layout`, `sandbox-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil table table table`.
+- AC-42 (FR-33): Given `duel.layout`, `sandbox-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: nil nil nil nil nil table table nil nil nil function nil nil nil nil nil table table table` (the types of `io`, `os`, `require`, `package`, `debug`, `coroutine`, `utf8`, `load`, `loadfile`, `dofile`, `print`, `collectgarbage`, `setmetatable`, `getmetatable`, `pcall`, `xpcall`, `math`, `string`, `table`).
 - AC-43 (FR-34): Given `duel.layout`, `counter.lua`, `counter.lua`, then stderr is the two lines `robot 1: frame 2: 3` and `robot 2: frame 2: 3`.
 - AC-44 (FR-35): When `luabots-sim --seed 7 random-walk.lua random-walk.lua random-walk.lua` is run twice, then both runs give the same stdout.
 - AC-45 (FR-36): Given `duel.layout`, `error-always.lua`, `idle.lua`, then stdout is the idle report and stderr is the single line `robot 1: frame 0: boom`.
@@ -223,13 +225,18 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-50 (FR-39): Given `duel.layout`, `not-a-table.lua`, `idle.lua`, then stdout is the idle report.
 - AC-51 (FR-40): Given `duel.layout`, `mutate.lua`, `idle.lua`, then stdout is the idle report.
 - AC-52 (FR-40): Given `duel.layout`, `self-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: 1 100.00 300.00 0.00 0.00 0.00 100 100.0 5 0 20 0`.
-- AC-53 (FR-40): Given `duel.layout`, `top-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 3: 3 1280 960 400`.
+- AC-53 (FR-40): Given `duel.layout`, `top-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 3: 3 1920 1440 400`.
 - AC-54 (FR-40, FR-44): Given `duel.layout`, `enemy-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 2 500.00 300.00 0.00 0.00 0.00 100`.
 - AC-55 (FR-44): Given `far.layout`, `enemy-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: none`.
 - AC-56 (FR-40): Given `approach.layout`, `enemy-probe.lua`, `drive.lua`, then stderr is `robot 1: frame 1: 2 305.00 300.00 100.00 0.00 0.00 100`.
 - AC-57 (FR-45): Given `obstacle-view.layout`, `obstacle-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: 1 500 250 40 100`.
 - AC-58 (FR-40): Given `duel.layout`, `bullet-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 1 120.00 300.00 400.00 0.00 cannon 1`.
 - AC-59 (FR-46): Given `bullet-view.layout`, `cannon-once.lua`, `bullet-count-2.lua`, then stderr is `robot 2: frame 2: 0 0 1`.
+- AC-62 (FR-48): Given `duel.layout`, `print.lua`, `idle.lua`, then stdout is the idle report and stderr is the four lines `robot 1: loaded`, `robot 1: hello`, `robot 1: 1<TAB>nil<TAB>true` (`<TAB>` is one tab character) and `robot 1: first`.
+- AC-63 (FR-33, FR-49): Given `duel.layout`, `coroutine-loop.lua`, `idle.lua`, then stdout is the idle report and stderr is `robot 1: frame 0: instruction limit exceeded`.
+- AC-64 (FR-49): Given `duel.layout`, `coroutine-catch.lua`, `idle.lua`, then stdout is the idle report and stderr is `robot 1: frame 0: instruction limit exceeded`.
+- AC-65 (FR-49): Given `duel.layout`, `coroutine-memory.lua`, `idle.lua`, then stdout is the idle report and stderr is `robot 1: frame 0: memory limit exceeded`.
+- AC-66 (FR-33): Given `duel.layout`, `stdlib-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: 3 2`.
 
 ### Sample bots
 - AC-60 (FR-47): When `luabots-sim --seed 1 bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua` (paths from the repository root), then the exit code is 0, stderr is empty and the first line of stdout is `seed: 1`.
@@ -244,3 +251,4 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - Moving backward.
 - Limiting real time: the limits count Lua instructions and memory, so a script can still stall a match with slow library calls, such as a pathological `string.find` pattern or huge `string.rep` results in a loop.
 - Line of sight: obstacles do not hide anything that is in view.
+- The `io`, `os`, `package` and `debug` libraries, and catching errors with `pcall`.

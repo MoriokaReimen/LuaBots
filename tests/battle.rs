@@ -328,8 +328,8 @@ fn ac_20_generated_obstacles_keep_their_distance() {
         assert!(!obstacles.is_empty(), "seed {seed}");
         for (i, o) in obstacles.iter().enumerate() {
             assert!(o[0] >= 48.0 && o[1] >= 48.0, "seed {seed}: {o:?}");
-            assert!(o[0] + o[2] <= 1232.0, "seed {seed}: {o:?}");
-            assert!(o[1] + o[3] <= 912.0, "seed {seed}: {o:?}");
+            assert!(o[0] + o[2] <= 1872.0, "seed {seed}: {o:?}");
+            assert!(o[1] + o[3] <= 1392.0, "seed {seed}: {o:?}");
             for other in &obstacles[i + 1..] {
                 assert!(rect_gap(o, other) >= 48.0, "seed {seed}: {o:?} {other:?}");
             }
@@ -350,10 +350,10 @@ fn ac_21_generated_robot_starts() {
             assert!(v[1].ends_with(".00"), "seed {seed}: {line}");
             assert!(v[2].ends_with(".00"), "seed {seed}: {line}");
             let (x, y): (f64, f64) = (v[1].parse().unwrap(), v[2].parse().unwrap());
-            assert!((16.0..=1264.0).contains(&x), "seed {seed}: {line}");
-            assert!((16.0..=944.0).contains(&y), "seed {seed}: {line}");
+            assert!((24.0..=1896.0).contains(&x), "seed {seed}: {line}");
+            assert!((24.0..=1416.0).contains(&y), "seed {seed}: {line}");
             for o in &arena.obstacles {
-                assert!(point_gap(x, y, o) >= 16.0, "seed {seed}: {line} {o:?}");
+                assert!(point_gap(x, y, o) >= 24.0, "seed {seed}: {line} {o:?}");
             }
             for &(ox, oy) in &robots {
                 let d: f64 = (x - ox).hypot(y - oy);
@@ -410,7 +410,7 @@ fn ac_25_robot_stops_at_field_edge() {
         "wall.layout",
         &["drive.lua", "idle.lua"],
         "robot 1:",
-        "robot 1: hp=100 x=1264.00 y=300.00 angle=0.00",
+        "robot 1: hp=100 x=1896.00 y=300.00 angle=0.00",
     );
 }
 
@@ -422,7 +422,7 @@ fn ac_26_robot_stops_at_other_robot() {
     assert_eq!(
         robots,
         [
-            "robot 1: hp=100 x=165.00 y=300.00 angle=0.00",
+            "robot 1: hp=100 x=150.00 y=300.00 angle=0.00",
             "robot 2: hp=100 x=200.00 y=300.00 angle=0.00"
         ]
     );
@@ -434,7 +434,7 @@ fn ac_27_robot_stops_at_obstacle() {
         "bump-obstacle.layout",
         &["drive.lua", "idle.lua"],
         "robot 1:",
-        "robot 1: hp=100 x=180.00 y=300.00 angle=0.00",
+        "robot 1: hp=100 x=175.00 y=300.00 angle=0.00",
     );
 }
 
@@ -444,7 +444,7 @@ fn ac_28_robot_slides_along_obstacle() {
         "slide.layout",
         &["drive-10.lua", "idle.lua"],
         "robot 1:",
-        "robot 1: hp=100 x=180.61 y=335.36 angle=0.79",
+        "robot 1: hp=100 x=173.54 y=335.36 angle=0.79",
     );
 }
 
@@ -518,11 +518,11 @@ fn ac_35_cannon_reload_and_last_robot_wins() {
         "three-in-line.layout",
         &["cannon-always.lua", "idle.lua", "idle.lua"],
         "seed: 0\n\
-frames: 1122\n\
+frames: 1121\n\
 result: win 1\n\
 robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
-robot 2: destroyed at frame 419\n\
-robot 3: destroyed at frame 1121\n",
+robot 2: destroyed at frame 418\n\
+robot 3: destroyed at frame 1120\n",
     );
 }
 
@@ -573,10 +573,10 @@ fn ac_40_no_survivors() {
         "face-off.layout",
         &["cannon-always.lua", "cannon-always.lua"],
         "seed: 0\n\
-frames: 420\n\
+frames: 419\n\
 result: no survivors\n\
-robot 1: destroyed at frame 419\n\
-robot 2: destroyed at frame 419\n",
+robot 1: destroyed at frame 418\n\
+robot 2: destroyed at frame 418\n",
     );
 }
 
@@ -592,12 +592,12 @@ fn ac_41_bullet_leaving_the_field_is_removed() {
 // --- Lua script ---
 
 #[test]
-fn ac_42_sandbox_hides_unsafe_globals() {
+fn ac_42_sandbox_globals_have_the_fr_33_types() {
     check_stderr(
         "duel.layout",
         &["sandbox-probe.lua", "idle.lua"],
         &[
-            "robot 1: frame 0: nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil table table table",
+            "robot 1: frame 0: nil nil nil nil nil table table nil nil nil function nil nil nil nil nil table table table",
         ],
     );
 }
@@ -695,7 +695,7 @@ fn ac_53_input_frame_field_and_view_radius() {
     check_stderr(
         "duel.layout",
         &["top-probe.lua", "idle.lua"],
-        &["robot 1: frame 3: 3 1280 960 400"],
+        &["robot 1: frame 3: 3 1920 1440 400"],
     );
 }
 
@@ -750,6 +750,54 @@ fn ac_59_bullet_enters_view() {
         "bullet-view.layout",
         &["cannon-once.lua", "bullet-count-2.lua"],
         &["robot 2: frame 2: 0 0 1"],
+    );
+}
+
+#[test]
+fn ac_62_print_writes_robot_lines_to_stderr() {
+    assert_eq!(
+        sim("duel.layout", &["print.lua", "idle.lua"]),
+        (
+            IDLE_REPORT.to_string(),
+            "robot 1: loaded\nrobot 1: hello\nrobot 1: 1\tnil\ttrue\nrobot 1: first\n".to_string(),
+            0
+        )
+    );
+}
+
+/// Idle report, the single stderr line `robot 1: frame 0: <message>`, exit code 0.
+fn check_limit(lua: &str, message: &str) {
+    assert_eq!(
+        sim("duel.layout", &[lua, "idle.lua"]),
+        (
+            IDLE_REPORT.to_string(),
+            format!("robot 1: frame 0: {message}\n"),
+            0
+        )
+    );
+}
+
+#[test]
+fn ac_63_instruction_limit_counts_inside_a_coroutine() {
+    check_limit("coroutine-loop.lua", "instruction limit exceeded");
+}
+
+#[test]
+fn ac_64_script_is_stopped_after_resume_returned_the_limit_error() {
+    check_limit("coroutine-catch.lua", "instruction limit exceeded");
+}
+
+#[test]
+fn ac_65_memory_limit_counts_inside_a_coroutine() {
+    check_limit("coroutine-memory.lua", "memory limit exceeded");
+}
+
+#[test]
+fn ac_66_coroutine_and_utf8_libraries_work() {
+    check_stderr(
+        "duel.layout",
+        &["stdlib-probe.lua", "idle.lua"],
+        &["robot 1: frame 0: 3 2"],
     );
 }
 
