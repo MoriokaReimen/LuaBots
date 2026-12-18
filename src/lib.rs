@@ -7,7 +7,10 @@
 
 pub mod arena;
 pub mod battle;
+pub mod buffer;
 pub mod editor;
+pub mod formatter;
+pub mod highlight;
 pub mod hud;
 pub mod layout;
 pub mod script;
