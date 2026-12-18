@@ -1,0 +1,535 @@
+//! The match itself: the frame loop, movement, weapons, bullets and the
+//! result (FR-19 to FR-32, FR-41 to FR-43).
+
+use std::f64::consts::{PI, TAU};
+
+use crate::arena::{
+    Arena, FIELD_HEIGHT, FIELD_WIDTH, Obstacle, ROBOT_RADIUS, point_rect_distance,
+    segment_circle_hit, segment_rect_hit,
+};
+use crate::script::{Command, Script};
+
+/// Length of one frame in seconds (FR-19).
+pub const FRAME_SECONDS: f64 = 0.05;
+/// Number of frames after which a match ends (FR-43).
+pub const MAX_FRAMES: u32 = 3600;
+/// How far a robot sees (FR-44 to FR-46).
+pub const VIEW_RADIUS: f64 = 400.0;
+/// HP of a robot at the start of a match (FR-32).
+pub const START_HP: i32 = 100;
+/// Largest boost reserve, in frames (FR-23).
+pub const BOOST_MAX: f64 = 100.0;
+
+/// The two weapons of a robot, also the kind of a bullet (FR-25).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulletKind {
+    /// Slow, strong shots.
+    Cannon,
+    /// Fast, weak shots.
+    MachineGun,
+}
+
+impl BulletKind {
+    /// The name scripts see in `bullet.type`: `cannon` or `machine_gun`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cannon => "cannon",
+            Self::MachineGun => "machine_gun",
+        }
+    }
+
+    /// Damage of one bullet.
+    pub fn damage(self) -> i32 {
+        match self {
+            Self::Cannon => 20,
+            Self::MachineGun => 4,
+        }
+    }
+
+    /// Bullet speed in units per second.
+    pub fn speed(self) -> f64 {
+        match self {
+            Self::Cannon => 400.0,
+            Self::MachineGun => 600.0,
+        }
+    }
+
+    /// Shots in a full magazine.
+    pub fn magazine(self) -> u32 {
+        match self {
+            Self::Cannon => 5,
+            Self::MachineGun => 20,
+        }
+    }
+
+    /// Frames from a shot to the next one: the fire interval, or the reload
+    /// time when the shot emptied the magazine (`ammo_left` is 0).
+    fn delay(self, ammo_left: u32) -> u32 {
+        match (self, ammo_left) {
+            (Self::Cannon, 0) => 300,
+            (Self::Cannon, _) => 100,
+            (Self::MachineGun, 0) => 200,
+            (Self::MachineGun, _) => 20,
+        }
+    }
+}
+
+/// Magazine and timer of one weapon of one robot (FR-26, FR-27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Weapon {
+    /// Shots left in the magazine; 0 while reloading.
+    pub ammo: u32,
+    /// First frame in which the weapon can fire again.
+    pub ready_at: u32,
+}
+
+impl Weapon {
+    /// Frames until the weapon is ready, seen from `frame`; 0 when it is ready.
+    pub fn wait(&self, frame: u32) -> u32 {
+        self.ready_at.saturating_sub(frame)
+    }
+}
+
+/// One robot of a match. A destroyed robot keeps its last state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Robot {
+    /// ID, starting at 1 (FR-4).
+    pub id: u32,
+    /// Center x.
+    pub x: f64,
+    /// Center y.
+    pub y: f64,
+    /// Heading in radians, 0 ≤ angle < 2π.
+    pub angle: f64,
+    /// Position change along x in the previous frame, per second.
+    pub vx: f64,
+    /// Position change along y in the previous frame, per second.
+    pub vy: f64,
+    /// Hit points; 0 or less once destroyed.
+    pub hp: i32,
+    /// Boost reserve in frames (FR-23).
+    pub boost_left: f64,
+    /// The cannon.
+    pub cannon: Weapon,
+    /// The machine gun.
+    pub machine_gun: Weapon,
+    /// Index of the frame in which the robot was destroyed; `None` while alive.
+    pub destroyed_at: Option<u32>,
+    /// Boost ran empty and is unavailable until the reserve is full (FR-24).
+    boost_locked: bool,
+    /// The first `update` error was already reported (FR-36).
+    error_reported: bool,
+}
+
+impl Robot {
+    /// Whether the robot is still in the match.
+    pub fn is_alive(&self) -> bool {
+        self.destroyed_at.is_none()
+    }
+
+    fn weapon_mut(&mut self, kind: BulletKind) -> &mut Weapon {
+        match kind {
+            BulletKind::Cannon => &mut self.cannon,
+            BulletKind::MachineGun => &mut self.machine_gun,
+        }
+    }
+
+    /// Turns the robot and updates its boost reserve; returns the distance it
+    /// wants to move in this frame (FR-20, FR-21, FR-23, FR-24).
+    fn steer(&mut self, command: &Command) -> f64 {
+        self.angle = normalize_angle(self.angle + command.turn / 100.0 * PI / 20.0);
+        let boosting = command.boost && !self.boost_locked;
+        if boosting {
+            self.boost_left -= 1.0;
+            self.boost_locked = self.boost_left <= 0.0;
+        } else {
+            self.boost_left = (self.boost_left + 0.5).min(BOOST_MAX);
+            self.boost_locked &= self.boost_left < BOOST_MAX;
+        }
+        let factor = if boosting { 3.0 } else { 1.0 };
+        command.throttle * factor * FRAME_SECONDS
+    }
+}
+
+/// A flying bullet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bullet {
+    /// Position x.
+    pub x: f64,
+    /// Position y.
+    pub y: f64,
+    /// Velocity along x in units per second.
+    pub vx: f64,
+    /// Velocity along y in units per second.
+    pub vy: f64,
+    /// The weapon that fired it.
+    pub kind: BulletKind,
+    /// ID of the robot that fired it.
+    pub owner: u32,
+}
+
+/// What a bullet hits in a frame.
+enum Hit {
+    /// The robot at this index.
+    Robot(usize),
+    Obstacle,
+}
+
+/// One match: create it with [`Match::new`], call [`Match::step`] until
+/// [`Match::result`] is `Some`, and read the state between frames.
+pub struct Match {
+    obstacles: Vec<Obstacle>,
+    robots: Vec<Robot>,
+    scripts: Vec<Script>,
+    bullets: Vec<Bullet>,
+    frames: u32,
+    result: Option<String>,
+}
+
+impl Match {
+    /// Starts a match. `scripts[n]` controls robot n + 1, which starts at
+    /// `arena.robots[n]`; when the two lengths differ, the extra entries are
+    /// ignored. The arena is used as given, without any overlap check.
+    pub fn new(scripts: Vec<Script>, arena: Arena) -> Self {
+        let full = |kind: BulletKind| Weapon {
+            ammo: kind.magazine(),
+            ready_at: 0,
+        };
+        let robots = (1..)
+            .zip(arena.robots.iter().take(scripts.len()))
+            .map(|(id, start)| Robot {
+                id,
+                x: start.x,
+                y: start.y,
+                angle: normalize_angle(start.angle),
+                vx: 0.0,
+                vy: 0.0,
+                hp: START_HP,
+                boost_left: BOOST_MAX,
+                cannon: full(BulletKind::Cannon),
+                machine_gun: full(BulletKind::MachineGun),
+                destroyed_at: None,
+                boost_locked: false,
+                error_reported: false,
+            })
+            .collect();
+        Self {
+            obstacles: arena.obstacles,
+            robots,
+            scripts,
+            bullets: Vec::new(),
+            frames: 0,
+            result: None,
+        }
+    }
+
+    /// All robots in ascending ID order, destroyed ones included.
+    pub fn robots(&self) -> &[Robot] {
+        &self.robots
+    }
+
+    /// The flying bullets, oldest first.
+    pub fn bullets(&self) -> &[Bullet] {
+        &self.bullets
+    }
+
+    /// The obstacles in arena order.
+    pub fn obstacles(&self) -> &[Obstacle] {
+        &self.obstacles
+    }
+
+    /// Number of frames simulated so far; also the index of the next frame.
+    pub fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    /// The text after `result: ` (`win 1`, `draw 1 2`, `no survivors`) once
+    /// the match has ended, `None` before (FR-41 to FR-43).
+    pub fn result(&self) -> Option<&str> {
+        self.result.as_deref()
+    }
+
+    /// Simulates one frame (FR-19). Does nothing once the match has ended.
+    ///
+    /// Returns the diagnostic lines of FR-36 (`robot <id>: frame <n>:
+    /// <message>`, without line ending) for robots whose `update` failed for
+    /// the first time in this frame; the caller decides where they go.
+    pub fn step(&mut self) -> Vec<String> {
+        if self.result.is_some() {
+            return Vec::new();
+        }
+        self.refill_magazines();
+        let (commands, errors) = self.run_scripts();
+        for (index, command) in commands.iter().enumerate() {
+            if self.robots[index].is_alive() {
+                self.move_robot(index, command);
+            }
+        }
+        self.fire_weapons(&commands);
+        let damage = self.move_bullets();
+        self.apply_damage(&damage);
+        self.frames += 1;
+        self.result = self.decide();
+        errors
+    }
+
+    /// A magazine is full again from the frame in which its reload ends (FR-27).
+    fn refill_magazines(&mut self) {
+        let frame = self.frames;
+        for robot in &mut self.robots {
+            for kind in [BulletKind::Cannon, BulletKind::MachineGun] {
+                let weapon = robot.weapon_mut(kind);
+                if weapon.ammo == 0 && frame >= weapon.ready_at {
+                    weapon.ammo = kind.magazine();
+                }
+            }
+        }
+    }
+
+    /// Step 1: one command per robot (the default for a destroyed or failing
+    /// one) and the FR-36 lines of first failures.
+    fn run_scripts(&mut self) -> (Vec<Command>, Vec<String>) {
+        let mut commands = Vec::new();
+        let mut errors = Vec::new();
+        for index in 0..self.robots.len() {
+            let mut command = Command::default();
+            if self.robots[index].is_alive() {
+                match self.scripts[index].update(self, index) {
+                    Ok(c) => command = c,
+                    Err(message) => errors.extend(self.first_error(index, &message)),
+                }
+            }
+            commands.push(command);
+        }
+        (commands, errors)
+    }
+
+    /// The FR-36 line for a failed `update`, only for the robot's first failure.
+    fn first_error(&mut self, index: usize, message: &str) -> Option<String> {
+        let frame = self.frames;
+        let robot = &mut self.robots[index];
+        let first = !std::mem::replace(&mut robot.error_reported, true);
+        first.then(|| format!("robot {}: frame {frame}: {message}", robot.id))
+    }
+
+    /// Step 2 for one robot: turn, then move one axis at a time (FR-22).
+    fn move_robot(&mut self, index: usize, command: &Command) {
+        let distance = self.robots[index].steer(command);
+        let (old_x, old_y, angle) = {
+            let r = &self.robots[index];
+            (r.x, r.y, r.angle)
+        };
+        let (mut x, mut y) = (old_x, old_y);
+        let new_x =
+            (old_x + angle.cos() * distance).clamp(ROBOT_RADIUS, FIELD_WIDTH - ROBOT_RADIUS);
+        if !self.blocked(index, new_x, y) {
+            x = new_x;
+        }
+        let new_y =
+            (old_y + angle.sin() * distance).clamp(ROBOT_RADIUS, FIELD_HEIGHT - ROBOT_RADIUS);
+        if !self.blocked(index, x, new_y) {
+            y = new_y;
+        }
+        let robot = &mut self.robots[index];
+        robot.vx = (x - old_x) / FRAME_SECONDS;
+        robot.vy = (y - old_y) / FRAME_SECONDS;
+        (robot.x, robot.y) = (x, y);
+    }
+
+    /// Whether the robot at `index` would overlap an obstacle or another
+    /// living robot when its center is at (`x`, `y`).
+    fn blocked(&self, index: usize, x: f64, y: f64) -> bool {
+        let hits_obstacle = self
+            .obstacles
+            .iter()
+            .any(|o| point_rect_distance(x, y, o) < ROBOT_RADIUS);
+        let hits_robot = self.robots.iter().enumerate().any(|(i, other)| {
+            i != index && other.is_alive() && (other.x - x).hypot(other.y - y) < 2.0 * ROBOT_RADIUS
+        });
+        hits_obstacle || hits_robot
+    }
+
+    /// Step 3: every living robot fires the weapons it asked for and that are
+    /// ready (FR-25 to FR-27).
+    fn fire_weapons(&mut self, commands: &[Command]) {
+        let frame = self.frames;
+        for (robot, command) in self.robots.iter_mut().zip(commands) {
+            let wanted = [
+                (BulletKind::Cannon, command.cannon),
+                (BulletKind::MachineGun, command.machine_gun),
+            ];
+            for (kind, _) in wanted.into_iter().filter(|&(_, wanted)| wanted) {
+                let weapon = robot.weapon_mut(kind);
+                if !robot_can_fire(weapon, frame) {
+                    continue;
+                }
+                let weapon = robot.weapon_mut(kind);
+                weapon.ammo -= 1;
+                weapon.ready_at = frame + kind.delay(weapon.ammo);
+                self.bullets.push(Bullet {
+                    x: robot.x,
+                    y: robot.y,
+                    vx: robot.angle.cos() * kind.speed(),
+                    vy: robot.angle.sin() * kind.speed(),
+                    kind,
+                    owner: robot.id,
+                });
+            }
+        }
+    }
+
+    /// Step 4: moves every bullet and removes those that hit something or
+    /// left the field. Returns the damage per robot index (FR-30, FR-31).
+    fn move_bullets(&mut self) -> Vec<i32> {
+        let mut damage = vec![0; self.robots.len()];
+        for mut bullet in std::mem::take(&mut self.bullets) {
+            let end = (
+                bullet.x + bullet.vx * FRAME_SECONDS,
+                bullet.y + bullet.vy * FRAME_SECONDS,
+            );
+            match self.first_hit(&bullet, end) {
+                Some(Hit::Robot(index)) => damage[index] += bullet.kind.damage(),
+                Some(Hit::Obstacle) => {}
+                None if in_field(end) => {
+                    (bullet.x, bullet.y) = end;
+                    self.bullets.push(bullet);
+                }
+                None => {}
+            }
+        }
+        damage
+    }
+
+    /// The first thing on the segment from `bullet` to `end`; an obstacle
+    /// wins against an equally near robot (FR-30).
+    fn first_hit(&self, bullet: &Bullet, end: (f64, f64)) -> Option<Hit> {
+        let start = (bullet.x, bullet.y);
+        let obstacle = self
+            .obstacles
+            .iter()
+            .filter_map(|o| segment_rect_hit(start, end, o))
+            .min_by(f64::total_cmp);
+        let robot = self.nearest_robot(bullet, end);
+        match (robot, obstacle) {
+            (Some((t, index)), Some(wall)) if t < wall => Some(Hit::Robot(index)),
+            (Some((_, index)), None) => Some(Hit::Robot(index)),
+            (_, Some(_)) => Some(Hit::Obstacle),
+            (None, None) => None,
+        }
+    }
+
+    /// The first living robot other than the owner on the segment from
+    /// `bullet` to `end`, as (fraction of the segment, robot index).
+    fn nearest_robot(&self, bullet: &Bullet, end: (f64, f64)) -> Option<(f64, usize)> {
+        let start = (bullet.x, bullet.y);
+        let hit = |r: &Robot| segment_circle_hit(start, end, (r.x, r.y), ROBOT_RADIUS);
+        self.robots
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.is_alive() && r.id != bullet.owner)
+            .filter_map(|(i, r)| hit(r).map(|t| (t, i)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Step 5: applies the damage of the frame at once and removes the
+    /// destroyed robots (FR-32).
+    fn apply_damage(&mut self, damage: &[i32]) {
+        let frame = self.frames;
+        for (robot, damage) in self.robots.iter_mut().zip(damage) {
+            robot.hp -= damage;
+            if robot.is_alive() && robot.hp <= 0 {
+                robot.destroyed_at = Some(frame);
+            }
+        }
+    }
+
+    /// Step 6: the result when the match has ended (FR-41 to FR-43).
+    fn decide(&self) -> Option<String> {
+        let alive: Vec<(u32, i32)> = self
+            .robots
+            .iter()
+            .filter(|r| r.is_alive())
+            .map(|r| (r.id, r.hp))
+            .collect();
+        match alive.as_slice() {
+            [] => Some("no survivors".to_string()),
+            [(id, _)] => Some(format!("win {id}")),
+            _ if self.frames >= MAX_FRAMES => Some(timeout_result(&alive)),
+            _ => None,
+        }
+    }
+}
+
+/// Whether a weapon with ammunition is ready in `frame`.
+fn robot_can_fire(weapon: &Weapon, frame: u32) -> bool {
+    weapon.ammo > 0 && frame >= weapon.ready_at
+}
+
+/// Whether a point is inside the field or on its edge (FR-31).
+fn in_field((x, y): (f64, f64)) -> bool {
+    (0.0..=FIELD_WIDTH).contains(&x) && (0.0..=FIELD_HEIGHT).contains(&y)
+}
+
+/// Brings an angle in radians into the range 0 ≤ angle < 2π (FR-10).
+pub fn normalize_angle(angle: f64) -> f64 {
+    let wrapped = angle.rem_euclid(TAU);
+    // A tiny negative angle rounds up to exactly 2π.
+    if wrapped < TAU { wrapped } else { 0.0 }
+}
+
+/// The result of a match that reached the frame limit (FR-43).
+///
+/// `alive` holds `(id, hp)` of the living robots in ascending ID order and has
+/// at least two entries. Returns the text after `result: `: `win <id>` when one
+/// robot has more HP than every other, otherwise `draw <ids>` with the IDs that
+/// share the highest HP.
+pub fn timeout_result(alive: &[(u32, i32)]) -> String {
+    let best = alive.iter().map(|&(_, hp)| hp).max();
+    let ids: Vec<String> = alive
+        .iter()
+        .filter(|&&(_, hp)| Some(hp) == best)
+        .map(|(id, _)| id.to_string())
+        .collect();
+    let kind = if ids.len() == 1 { "win" } else { "draw" };
+    format!("{kind} {}", ids.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fr_10_angle_in_range_is_unchanged() {
+        assert_eq!(normalize_angle(0.0), 0.0);
+        assert_eq!(normalize_angle(1.5), 1.5);
+    }
+
+    #[test]
+    fn fr_10_angle_wraps_into_range() {
+        assert_eq!(normalize_angle(TAU), 0.0);
+        assert!((normalize_angle(-PI / 20.0) - (TAU - PI / 20.0)).abs() < 1e-12);
+        assert!((normalize_angle(TAU + 0.25) - 0.25).abs() < 1e-12);
+        assert!((normalize_angle(-3.0 * TAU + 1.0) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn fr_10_tiny_negative_angle_stays_below_two_pi() {
+        let angle = normalize_angle(-1e-20);
+        assert!((0.0..TAU).contains(&angle), "{angle}");
+    }
+
+    #[test]
+    fn fr_43_highest_hp_wins() {
+        assert_eq!(timeout_result(&[(1, 100), (2, 80)]), "win 1");
+        assert_eq!(timeout_result(&[(1, 20), (2, 80), (3, 60)]), "win 2");
+    }
+
+    #[test]
+    fn fr_43_shared_highest_hp_is_a_draw() {
+        assert_eq!(timeout_result(&[(1, 100), (2, 100)]), "draw 1 2");
+        assert_eq!(
+            timeout_result(&[(1, 80), (3, 40), (5, 80), (8, 80)]),
+            "draw 1 5 8"
+        );
+    }
+}

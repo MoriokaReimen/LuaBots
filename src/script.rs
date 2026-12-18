@@ -1,0 +1,362 @@
+//! The Lua side of a robot: the sandboxed state, the `input` table and the
+//! reading of what `update` returns (FR-33 to FR-40).
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use mlua::chunk::ChunkMode;
+use mlua::{Error, Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
+
+use crate::arena::{FIELD_HEIGHT, FIELD_WIDTH, Obstacle, point_rect_distance};
+use crate::battle::{Bullet, Match, Robot, VIEW_RADIUS, Weapon};
+
+/// The instruction hook runs every this many VM instructions (FR-37).
+const HOOK_INTERVAL: u32 = 1000;
+/// Hook runs allowed per call: 1,000,000 instructions (FR-37).
+const HOOK_LIMIT: u32 = 1000;
+/// Memory a Lua state may use (FR-38).
+const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
+/// Basic functions a script must not see (FR-33). Without the metatable
+/// functions a script cannot install `__close` or `__gc` handlers, and
+/// without `pcall` and `xpcall` it cannot catch the instruction-limit error,
+/// so nothing runs outside the limit.
+const FORBIDDEN: [&str; 9] = [
+    "load",
+    "loadfile",
+    "dofile",
+    "print",
+    "collectgarbage",
+    "setmetatable",
+    "getmetatable",
+    "pcall",
+    "xpcall",
+];
+
+/// What a robot wants to do in a frame: the checked result of `update` (FR-39).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Command {
+    /// Fire the cannon.
+    pub cannon: bool,
+    /// Fire the machine gun.
+    pub machine_gun: bool,
+    /// Use boost.
+    pub boost: bool,
+    /// Forward speed, 0 to 100.
+    pub throttle: f64,
+    /// Turn rate, −100 to 100.
+    pub turn: f64,
+}
+
+/// The loaded Lua script of one robot, in its own sandboxed Lua state.
+pub struct Script {
+    lua: Lua,
+    /// Hook runs since the current call started.
+    ticks: Rc<Cell<u32>>,
+}
+
+impl Script {
+    /// Reads the Lua file at `path` and runs its top-level code (FR-5).
+    ///
+    /// `seed` and `id` (the match seed and the robot's ID) fix the sequence
+    /// of `math.random` (FR-35).
+    ///
+    /// # Errors
+    /// Returns the message of FR-6 to FR-9, starting with `<path>: `, when
+    /// the file cannot be read, does not compile, fails or exceeds a limit
+    /// while running, or does not define a global function `update`.
+    pub fn load(path: &str, seed: u64, id: u32) -> Result<Self, String> {
+        let source = std::fs::read(path).map_err(|_| format!("{path}: cannot read file"))?;
+        let libraries = StdLib::MATH | StdLib::STRING | StdLib::TABLE;
+        let lua = Lua::new_with(libraries, LuaOptions::default())
+            .map_err(|error| format!("{path}: {error}"))?;
+        let script = Self {
+            lua,
+            ticks: Rc::default(),
+        };
+        script
+            .run(|| script.start(path, &source, seed, id))
+            .map_err(|message| format!("{path}: {message}"))?;
+        Ok(script)
+    }
+
+    /// Prepares the state (see [`Self::sandbox`]) and runs the chunk.
+    fn start(&self, path: &str, source: &[u8], seed: u64, id: u32) -> mlua::Result<()> {
+        self.sandbox(seed, id)?;
+        self.lua
+            .load(source)
+            .set_name(format!("={path}"))
+            // Text only: crafted bytecode could crash the Lua VM.
+            .set_mode(ChunkMode::Text)
+            .exec()?;
+        match self.lua.globals().raw_get("update")? {
+            Value::Function(_) => Ok(()),
+            _ => Err(Error::runtime("function 'update' is not defined")),
+        }
+    }
+
+    /// Removes the forbidden globals (FR-33), seeds `math.random` (FR-35)
+    /// and sets the memory and instruction limits (FR-37, FR-38).
+    fn sandbox(&self, seed: u64, id: u32) -> mlua::Result<()> {
+        let globals = self.lua.globals();
+        for name in FORBIDDEN {
+            globals.raw_set(name, Value::Nil)?;
+        }
+        let math: Table = globals.get("math")?;
+        // Wrapping the seed into Lua's signed integer keeps all 64 bits.
+        math.get::<Function>("randomseed")?
+            .call::<()>((seed.cast_signed(), id))?;
+        self.lua.set_memory_limit(MEMORY_LIMIT)?;
+        let ticks = Rc::clone(&self.ticks);
+        self.lua.set_hook(
+            HookTriggers::new().every_nth_instruction(HOOK_INTERVAL),
+            move |_, _| {
+                ticks.set(ticks.get() + 1);
+                if ticks.get() > HOOK_LIMIT {
+                    return Err(Error::runtime("instruction limit exceeded"));
+                }
+                Ok(VmState::Continue)
+            },
+        )
+    }
+
+    /// Calls `update(input)` for the robot at `index` of `game` (FR-39, FR-40).
+    ///
+    /// # Errors
+    /// Returns the message of FR-36 to FR-38 when the call raises an error
+    /// or exceeds a limit.
+    pub fn update(&self, game: &Match, index: usize) -> Result<Command, String> {
+        self.run(|| {
+            let input = input_table(&self.lua, game, index)?;
+            let update: Function = self.lua.globals().raw_get("update")?;
+            Ok(read_command(&update.call(input)?))
+        })
+    }
+
+    /// Runs `call` under the instruction limit and turns a failure into the
+    /// message the spec asks for.
+    fn run<T>(&self, call: impl FnOnce() -> mlua::Result<T>) -> Result<T, String> {
+        self.ticks.set(0);
+        let result = call();
+        // The count decides, whatever came back: an over-long call never
+        // counts as a success or as a different error.
+        if self.ticks.get() > HOOK_LIMIT {
+            return Err("instruction limit exceeded".to_string());
+        }
+        result.map_err(|error| error_message(&error))
+    }
+}
+
+/// The message of FR-7, FR-36 and FR-38 for a Lua error.
+fn error_message(error: &Error) -> String {
+    match error {
+        Error::CallbackError { cause, .. } | Error::WithContext { cause, .. } => {
+            error_message(cause)
+        }
+        Error::MemoryError(_) => "memory limit exceeded".to_string(),
+        Error::RuntimeError(message) | Error::SyntaxError { message, .. } => {
+            first_line(message).to_string()
+        }
+        other => first_line(&other.to_string()).to_string(),
+    }
+}
+
+/// Reads what `update` returned (FR-39); anything but a table is an empty table.
+fn read_command(value: &Value) -> Command {
+    let Value::Table(table) = value else {
+        return Command::default();
+    };
+    // Raw access: a metatable must not run script code outside the limits.
+    let flag = |key| matches!(table.raw_get(key), Ok(Value::Boolean(true)));
+    let number = |key| match table.raw_get(key) {
+        Ok(Value::Integer(i)) => Some(i as f64),
+        Ok(Value::Number(n)) => Some(n),
+        _ => None,
+    };
+    Command {
+        cannon: flag("cannon"),
+        machine_gun: flag("machine_gun"),
+        boost: flag("boost"),
+        throttle: clamp_number(number("throttle"), 0.0, 100.0),
+        turn: clamp_number(number("turn"), -100.0, 100.0),
+    }
+}
+
+/// Builds the `input` table of FR-40 for the robot at `index` of `game`.
+fn input_table(lua: &Lua, game: &Match, index: usize) -> mlua::Result<Value> {
+    let me = &game.robots()[index];
+    let frame = game.frames();
+    let field = [
+        ("width", Value::Number(FIELD_WIDTH)),
+        ("height", Value::Number(FIELD_HEIGHT)),
+    ];
+    let fields = [
+        ("frame", Value::Integer(frame.into())),
+        ("field", record(lua, field)?),
+        ("view_radius", Value::Number(VIEW_RADIUS)),
+        ("self", own_table(lua, me, frame)?),
+        ("enemies", enemies_in_view(lua, game, me)?),
+        ("obstacles", obstacles_in_view(lua, game, me)?),
+        ("bullets", bullets_in_view(lua, game, me)?),
+    ];
+    record(lua, fields)
+}
+
+/// Whether the point (`x`, `y`) is in view of `me` (FR-44, FR-46).
+fn in_view(me: &Robot, x: f64, y: f64) -> bool {
+    (x - me.x).hypot(y - me.y) <= VIEW_RADIUS
+}
+
+/// `input.enemies`: the other living robots in view (FR-44).
+fn enemies_in_view(lua: &Lua, game: &Match, me: &Robot) -> mlua::Result<Value> {
+    let seen = |r: &&Robot| r.id != me.id && r.is_alive() && in_view(me, r.x, r.y);
+    let enemies = game.robots().iter().filter(seen);
+    sequence(lua, enemies.map(|r| record(lua, robot_fields(r))))
+}
+
+/// `input.obstacles`: the obstacles in view (FR-45).
+fn obstacles_in_view(lua: &Lua, game: &Match, me: &Robot) -> mlua::Result<Value> {
+    let seen = |o: &&Obstacle| point_rect_distance(me.x, me.y, o) <= VIEW_RADIUS;
+    let obstacles = game.obstacles().iter().filter(seen);
+    sequence(lua, obstacles.map(|o| obstacle_table(lua, o)))
+}
+
+/// `input.bullets`: the bullets in view (FR-46).
+fn bullets_in_view(lua: &Lua, game: &Match, me: &Robot) -> mlua::Result<Value> {
+    let bullets = game.bullets().iter().filter(|b| in_view(me, b.x, b.y));
+    sequence(lua, bullets.map(|b| bullet_table(lua, b)))
+}
+
+/// A Lua table with the given keys.
+fn record<'a>(
+    lua: &Lua,
+    fields: impl IntoIterator<Item = (&'a str, Value)>,
+) -> mlua::Result<Value> {
+    lua.create_table_from(fields).map(Value::Table)
+}
+
+/// A Lua array of the given tables.
+fn sequence(lua: &Lua, items: impl Iterator<Item = mlua::Result<Value>>) -> mlua::Result<Value> {
+    let items: Vec<Value> = items.collect::<mlua::Result<_>>()?;
+    lua.create_sequence_from(items).map(Value::Table)
+}
+
+/// The keys every robot shows: `id`, `x`, `y`, `vx`, `vy`, `angle`, `hp`.
+fn robot_fields(robot: &Robot) -> [(&'static str, Value); 7] {
+    [
+        ("id", Value::Integer(robot.id.into())),
+        ("x", Value::Number(robot.x)),
+        ("y", Value::Number(robot.y)),
+        ("vx", Value::Number(robot.vx)),
+        ("vy", Value::Number(robot.vy)),
+        ("angle", Value::Number(robot.angle)),
+        ("hp", Value::Integer(robot.hp.into())),
+    ]
+}
+
+/// `input.self`: the robot's own keys plus its boost reserve and weapons.
+fn own_table(lua: &Lua, me: &Robot, frame: u32) -> mlua::Result<Value> {
+    let extra = [
+        ("boost_left", Value::Number(me.boost_left)),
+        ("cannon", weapon_table(lua, &me.cannon, frame)?),
+        ("machine_gun", weapon_table(lua, &me.machine_gun, frame)?),
+    ];
+    record(lua, robot_fields(me).into_iter().chain(extra))
+}
+
+/// `{ ammo, wait }` of a weapon as seen in `frame`.
+fn weapon_table(lua: &Lua, weapon: &Weapon, frame: u32) -> mlua::Result<Value> {
+    let fields = [
+        ("ammo", Value::Integer(weapon.ammo.into())),
+        ("wait", Value::Integer(weapon.wait(frame).into())),
+    ];
+    record(lua, fields)
+}
+
+/// One entry of `input.obstacles`.
+fn obstacle_table(lua: &Lua, obstacle: &Obstacle) -> mlua::Result<Value> {
+    let fields = [
+        ("x", Value::Number(obstacle.x)),
+        ("y", Value::Number(obstacle.y)),
+        ("width", Value::Number(obstacle.width)),
+        ("height", Value::Number(obstacle.height)),
+    ];
+    record(lua, fields)
+}
+
+/// One entry of `input.bullets`.
+fn bullet_table(lua: &Lua, bullet: &Bullet) -> mlua::Result<Value> {
+    let fields = [
+        ("x", Value::Number(bullet.x)),
+        ("y", Value::Number(bullet.y)),
+        ("vx", Value::Number(bullet.vx)),
+        ("vy", Value::Number(bullet.vy)),
+        (
+            "type",
+            Value::String(lua.create_string(bullet.kind.name())?),
+        ),
+        ("owner", Value::Integer(bullet.owner.into())),
+    ];
+    record(lua, fields)
+}
+
+/// Returns the first line of a Lua error message, without its line ending
+/// (FR-7, FR-36). An empty message gives an empty string.
+pub fn first_line(message: &str) -> &str {
+    message.lines().next().unwrap_or("")
+}
+
+/// Turns a number key of the `update` result into a usable value (FR-39).
+///
+/// `value` is `None` when the key is missing or is not a Lua number. `None`
+/// and NaN give 0; any other value is limited to `min..=max`.
+pub fn clamp_number(value: Option<f64>, min: f64, max: f64) -> f64 {
+    match value {
+        Some(v) if !v.is_nan() => v.clamp(min, max),
+        _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fr_36_first_line_of_empty_message() {
+        assert_eq!(first_line(""), "");
+    }
+
+    #[test]
+    fn fr_36_first_line_of_only_whitespace_is_kept() {
+        assert_eq!(first_line("  \nrest"), "  ");
+    }
+
+    #[test]
+    fn fr_36_first_line_without_trailing_newline() {
+        assert_eq!(first_line("boom"), "boom");
+    }
+
+    #[test]
+    fn fr_36_first_line_drops_the_traceback() {
+        assert_eq!(first_line("boom\nstack traceback:\n\t[C]: in ?"), "boom");
+    }
+
+    #[test]
+    fn fr_36_first_line_with_crlf() {
+        assert_eq!(first_line("boom\r\nmore\r\n"), "boom");
+    }
+
+    #[test]
+    fn fr_39_missing_or_nan_number_counts_as_zero() {
+        assert_eq!(clamp_number(None, 0.0, 100.0), 0.0);
+        assert_eq!(clamp_number(Some(f64::NAN), -100.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn fr_39_numbers_are_limited_to_the_range() {
+        assert_eq!(clamp_number(Some(250.0), 0.0, 100.0), 100.0);
+        assert_eq!(clamp_number(Some(-5.0), 0.0, 100.0), 0.0);
+        assert_eq!(clamp_number(Some(-250.0), -100.0, 100.0), -100.0);
+        assert_eq!(clamp_number(Some(f64::INFINITY), -100.0, 100.0), 100.0);
+        assert_eq!(clamp_number(Some(42.5), 0.0, 100.0), 42.5);
+    }
+}

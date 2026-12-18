@@ -3,7 +3,7 @@ type: Requirement
 title: Battle
 description: Run one match between 2 to 8 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T12:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T15:00:00Z" }
 ---
 
 # Battle
@@ -84,7 +84,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-32: A robot starts with 100 HP. A robot whose HP is 0 or less after the damage of a frame is destroyed in that frame: it is removed, its `update` is never called again, and its bullets keep flying.
 
 ### Lua script
-- FR-33: A robot's script runs as Lua 5.4 in its own Lua state. The basic functions and the `math`, `string` and `table` libraries are available, except `load`, `loadfile`, `dofile`, `print` and `collectgarbage`, which are `nil`. `io`, `os`, `require`, `package`, `debug`, `coroutine` and `utf8` are `nil`.
+- FR-33: A robot's script runs as Lua 5.4 in its own Lua state. The basic functions and the `math`, `string` and `table` libraries are available, except `load`, `loadfile`, `dofile`, `print`, `collectgarbage`, `setmetatable`, `getmetatable`, `pcall` and `xpcall`, which are `nil`. Without metatables and without a way to catch errors, a script cannot keep running after a limit of FR-37 or FR-38 has stopped it. `io`, `os`, `require`, `package`, `debug`, `coroutine` and `utf8` are `nil`.
 - FR-34: Global variables of a script keep their values from frame to frame.
 - FR-35: The sequence of `math.random` in a script is determined by the match seed and the robot's ID. The same Lua files, seed and arena always give the same report and the same stderr.
 - FR-36: When `update` raises an error, the robot does nothing in that frame (as if it returned an empty table) and the match continues. For the first such error of each robot, stderr gets the line `robot <id>: frame <n>: <message>`, where `<message>` is the first line of the Lua error message. Later errors of the same robot print nothing. The exit code is not affected.
@@ -211,11 +211,12 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-41 (FR-31, FR-46): Given `near-wall.layout`, `bullet-count-5.lua`, `idle.lua`, then stderr is `robot 1: frame 5: 0 1 1 1 1 0`.
 
 ### Lua script
-- AC-42 (FR-33): Given `duel.layout`, `sandbox-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: nil nil nil nil nil nil nil nil nil nil nil nil table table table`.
+- AC-42 (FR-33): Given `duel.layout`, `sandbox-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil table table table`.
 - AC-43 (FR-34): Given `duel.layout`, `counter.lua`, `counter.lua`, then stderr is the two lines `robot 1: frame 2: 3` and `robot 2: frame 2: 3`.
 - AC-44 (FR-35): When `luabots-sim --seed 7 random-walk.lua random-walk.lua random-walk.lua` is run twice, then both runs give the same stdout.
 - AC-45 (FR-36): Given `duel.layout`, `error-always.lua`, `idle.lua`, then stdout is the idle report and stderr is the single line `robot 1: frame 0: boom`.
 - AC-46 (FR-37): Given `duel.layout`, `loop-once.lua`, `idle.lua`, then stdout is the idle report and stderr is `robot 1: frame 0: instruction limit exceeded`.
+- AC-61: (removed)
 - AC-47 (FR-38): Given `duel.layout`, `memory-once.lua`, `idle.lua`, then stdout is the idle report and stderr is `robot 1: frame 0: memory limit exceeded`.
 - AC-48 (FR-39): Given `duel.layout`, `clamp.lua`, `idle.lua`, then the `robot 1` line is `robot 1: hp=100 x=104.94 y=299.22 angle=6.13`.
 - AC-49 (FR-39): Given `duel.layout`, `wrong-types.lua`, `idle.lua`, then stdout is the idle report.
@@ -241,4 +242,5 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - Damage from collisions, and destructible obstacles.
 - Reloading a magazine before it is empty.
 - Moving backward.
+- Limiting real time: the limits count Lua instructions and memory, so a script can still stall a match with slow library calls, such as a pathological `string.find` pattern or huge `string.rep` results in a loop.
 - Line of sight: obstacles do not hide anything that is in view.
