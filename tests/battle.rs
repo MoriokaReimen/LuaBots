@@ -1,0 +1,903 @@
+//! Integration tests for `specs/battle/requirement.md`: one test per AC.
+
+use std::process::Command;
+
+const IDLE_REPORT: &str = "seed: 0\n\
+frames: 3600\n\
+result: draw 1 2\n\
+robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
+robot 2: hp=100 x=500.00 y=300.00 angle=0.00\n";
+
+/// Absolute path of a fixture in `specs/battle/`.
+fn fx(name: &str) -> String {
+    format!("{}/specs/battle/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// Runs `luabots-sim` and returns (stdout, stderr, exit code).
+fn run(args: &[&str]) -> (String, String, i32) {
+    let out = Command::new(env!("CARGO_BIN_EXE_luabots-sim"))
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("luabots-sim starts");
+    (
+        String::from_utf8(out.stdout).expect("stdout is UTF-8"),
+        String::from_utf8(out.stderr).expect("stderr is UTF-8"),
+        out.status.code().expect("exit code"),
+    )
+}
+
+/// Runs `luabots-sim --layout <layout> <luas>` with fixture names.
+fn sim(layout: &str, luas: &[&str]) -> (String, String, i32) {
+    let mut args = vec!["--layout".to_string(), fx(layout)];
+    args.extend(luas.iter().map(|l| fx(l)));
+    run(&args.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// Runs `luabots-sim --seed <seed> <luas>` (generated arena) with fixture names.
+fn seeded(seed: u64, luas: &[&str]) -> (String, String, i32) {
+    let mut args = vec!["--seed".to_string(), seed.to_string()];
+    args.extend(luas.iter().map(|l| fx(l)));
+    run(&args.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// Whole stdout, empty stderr, exit code 0.
+fn check_report(layout: &str, luas: &[&str], stdout: &str) {
+    assert_eq!(sim(layout, luas), (stdout.to_string(), String::new(), 0));
+}
+
+/// One stdout line starting with `prefix`, empty stderr, exit code 0.
+fn check_line(layout: &str, luas: &[&str], prefix: &str, line: &str) {
+    let (stdout, stderr, code) = sim(layout, luas);
+    assert_eq!((stderr.as_str(), code), ("", 0), "stdout: {stdout}");
+    let found: Vec<&str> = stdout.lines().filter(|l| l.starts_with(prefix)).collect();
+    assert_eq!(found, [line], "stdout: {stdout}");
+}
+
+/// Whole stderr (`lines` joined, each ending in a line feed) and exit code 0.
+fn check_stderr(layout: &str, luas: &[&str], lines: &[&str]) {
+    let (stdout, stderr, code) = sim(layout, luas);
+    let expected: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    assert_eq!((stderr, code), (expected, 0), "stdout: {stdout}");
+}
+
+/// Contract C-2 failure: empty stdout, one `error: <message>` line, exit code 1.
+fn check_error(layout: &str, luas: &[&str], message: &str) {
+    assert_eq!(
+        sim(layout, luas),
+        (String::new(), format!("error: {message}\n"), 1)
+    );
+}
+
+/// The numbers after each `=` of a report line such as `obstacle: x=1 y=2 ...`.
+fn values(line: &str) -> Vec<&str> {
+    line.split_whitespace()
+        .filter_map(|word| word.split_once('=').map(|(_, v)| v))
+        .collect()
+}
+
+/// A generated 8-robot arena read back from the report (AC-19 to AC-21).
+struct Generated {
+    /// Raw `x y width height` texts of every `obstacle:` line.
+    obstacle_texts: Vec<Vec<String>>,
+    /// `[x, y, width, height]` of every obstacle.
+    obstacles: Vec<[f64; 4]>,
+    /// The `robot` lines.
+    robot_lines: Vec<String>,
+}
+
+fn generated(seed: u64) -> Generated {
+    let (stdout, stderr, code) = seeded(seed, &["idle.lua"; 8]);
+    assert_eq!((stderr.as_str(), code), ("", 0), "seed {seed}: {stdout}");
+    let obstacle_texts: Vec<Vec<String>> = stdout
+        .lines()
+        .filter(|l| l.starts_with("obstacle: "))
+        .map(|l| values(l).into_iter().map(String::from).collect())
+        .collect();
+    let obstacles = obstacle_texts
+        .iter()
+        .map(|t| {
+            let n: Vec<f64> = t.iter().map(|v| v.parse().expect("number")).collect();
+            [n[0], n[1], n[2], n[3]]
+        })
+        .collect();
+    let robot_lines = stdout
+        .lines()
+        .filter(|l| l.starts_with("robot "))
+        .map(String::from)
+        .collect();
+    Generated {
+        obstacle_texts,
+        obstacles,
+        robot_lines,
+    }
+}
+
+/// Shortest distance between two rectangles `[x, y, width, height]`.
+fn rect_gap(a: &[f64; 4], b: &[f64; 4]) -> f64 {
+    let dx = (b[0] - (a[0] + a[2])).max(a[0] - (b[0] + b[2])).max(0.0);
+    let dy = (b[1] - (a[1] + a[3])).max(a[1] - (b[1] + b[3])).max(0.0);
+    dx.hypot(dy)
+}
+
+/// Distance from a point to the nearest point of a rectangle.
+fn point_gap(x: f64, y: f64, r: &[f64; 4]) -> f64 {
+    let dx = (r[0] - x).max(x - (r[0] + r[2])).max(0.0);
+    let dy = (r[1] - y).max(y - (r[1] + r[3])).max(0.0);
+    dx.hypot(dy)
+}
+
+// --- Command and loading ---
+
+#[test]
+fn ac_1_idle_duel_prints_the_idle_report() {
+    check_report("duel.layout", &["idle.lua", "idle.lua"], IDLE_REPORT);
+}
+
+#[test]
+fn ac_2_one_lua_file_is_rejected() {
+    assert_eq!(
+        run(&[&fx("idle.lua")]),
+        (
+            String::new(),
+            "error: expected 2 to 8 Lua files, got 1\n".to_string(),
+            2
+        )
+    );
+}
+
+#[test]
+fn ac_3_nine_lua_files_are_rejected() {
+    let idle = fx("idle.lua");
+    assert_eq!(
+        run(&[idle.as_str(); 9]),
+        (
+            String::new(),
+            "error: expected 2 to 8 Lua files, got 9\n".to_string(),
+            2
+        )
+    );
+}
+
+#[test]
+fn ac_4_non_numeric_seed_is_rejected() {
+    let idle = fx("idle.lua");
+    let (stdout, _stderr, code) = run(&["--seed", "abc", &idle, &idle]);
+    assert_eq!((stdout.as_str(), code), ("", 2));
+}
+
+#[test]
+fn ac_5_missing_lua_file() {
+    check_error(
+        "duel.layout",
+        &["idle.lua", "missing.lua"],
+        &format!("{}: cannot read file", fx("missing.lua")),
+    );
+}
+
+#[test]
+fn ac_6_syntax_error_is_one_error_line() {
+    let (stdout, stderr, code) = sim("duel.layout", &["idle.lua", "syntax-error.lua"]);
+    assert_eq!((stdout.as_str(), code), ("", 1), "stderr: {stderr}");
+    let prefix = format!("error: {}: ", fx("syntax-error.lua"));
+    assert!(stderr.starts_with(&prefix), "stderr: {stderr}");
+    assert!(stderr.len() > prefix.len() + 1, "stderr: {stderr}");
+    assert!(stderr.ends_with('\n'), "stderr: {stderr}");
+    assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
+}
+
+#[test]
+fn ac_7_top_level_error_message() {
+    check_error(
+        "duel.layout",
+        &["top-level-error.lua", "idle.lua"],
+        &format!("{}: bad", fx("top-level-error.lua")),
+    );
+}
+
+#[test]
+fn ac_8_update_not_defined() {
+    check_error(
+        "duel.layout",
+        &["no-update.lua", "idle.lua"],
+        &format!("{}: function 'update' is not defined", fx("no-update.lua")),
+    );
+}
+
+#[test]
+fn ac_9_top_level_instruction_limit() {
+    check_error(
+        "duel.layout",
+        &["top-level-loop.lua", "idle.lua"],
+        &format!("{}: instruction limit exceeded", fx("top-level-loop.lua")),
+    );
+}
+
+#[test]
+fn ac_10_first_failing_lua_file_is_reported() {
+    check_error(
+        "duel.layout",
+        &["no-update.lua", "missing.lua"],
+        &format!("{}: function 'update' is not defined", fx("no-update.lua")),
+    );
+}
+
+// --- Arena ---
+
+#[test]
+fn ac_11_comments_blank_lines_and_crlf_are_ignored() {
+    check_report("commented.layout", &["idle.lua", "idle.lua"], IDLE_REPORT);
+}
+
+#[test]
+fn ac_12_invalid_layout_line() {
+    check_error(
+        "bad-line.layout",
+        &["idle.lua", "idle.lua"],
+        &format!("{}:2: invalid layout line", fx("bad-line.layout")),
+    );
+}
+
+#[test]
+fn ac_13_robot_line_count_mismatch() {
+    check_error(
+        "duel.layout",
+        &["idle.lua", "idle.lua", "idle.lua"],
+        &format!("{}: expected 3 robot lines, found 2", fx("duel.layout")),
+    );
+}
+
+#[test]
+fn ac_14_missing_layout_file() {
+    check_error(
+        "missing.layout",
+        &["idle.lua", "idle.lua"],
+        &format!("{}: cannot read file", fx("missing.layout")),
+    );
+}
+
+#[test]
+fn ac_15_layout_is_checked_before_lua_files() {
+    check_error(
+        "bad-line.layout",
+        &["missing.lua", "idle.lua"],
+        &format!("{}:2: invalid layout line", fx("bad-line.layout")),
+    );
+}
+
+#[test]
+fn ac_16_obstacle_line_in_report() {
+    let expected = IDLE_REPORT.replacen(
+        "seed: 0\n",
+        "seed: 0\nobstacle: x=280 y=250 width=40 height=100\n",
+        1,
+    );
+    check_report("blocked-shot.layout", &["idle.lua", "idle.lua"], &expected);
+}
+
+#[test]
+fn ac_17_same_seed_gives_same_report() {
+    let first = seeded(3, &["idle.lua"; 4]);
+    let second = seeded(3, &["idle.lua"; 4]);
+    assert_eq!((first.1.as_str(), first.2), ("", 0));
+    assert_eq!(first, second);
+    assert_eq!(first.0.lines().next(), Some("seed: 3"));
+}
+
+#[test]
+fn ac_18_different_seeds_give_different_obstacles() {
+    let obstacles = |seed| {
+        let (stdout, stderr, code) = seeded(seed, &["idle.lua"; 2]);
+        assert_eq!((stderr.as_str(), code), ("", 0), "seed {seed}");
+        stdout
+            .lines()
+            .filter(|l| l.starts_with("obstacle: "))
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(obstacles(1), obstacles(2));
+}
+
+#[test]
+fn ac_19_generated_obstacle_count_and_size() {
+    for seed in 1..=5 {
+        let arena = generated(seed);
+        assert!(
+            (5..=10).contains(&arena.obstacles.len()),
+            "seed {seed}: {} obstacles",
+            arena.obstacles.len()
+        );
+        for (text, o) in arena.obstacle_texts.iter().zip(&arena.obstacles) {
+            assert_eq!(text.len(), 4, "seed {seed}: {text:?}");
+            for v in text {
+                assert!(
+                    !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()),
+                    "seed {seed}: {text:?}"
+                );
+            }
+            assert!((40.0..=160.0).contains(&o[2]), "seed {seed}: {o:?}");
+            assert!((40.0..=160.0).contains(&o[3]), "seed {seed}: {o:?}");
+        }
+    }
+}
+
+#[test]
+fn ac_20_generated_obstacles_keep_their_distance() {
+    for seed in 1..=5 {
+        let obstacles = generated(seed).obstacles;
+        assert!(!obstacles.is_empty(), "seed {seed}");
+        for (i, o) in obstacles.iter().enumerate() {
+            assert!(o[0] >= 48.0 && o[1] >= 48.0, "seed {seed}: {o:?}");
+            assert!(o[0] + o[2] <= 1232.0, "seed {seed}: {o:?}");
+            assert!(o[1] + o[3] <= 912.0, "seed {seed}: {o:?}");
+            for other in &obstacles[i + 1..] {
+                assert!(rect_gap(o, other) >= 48.0, "seed {seed}: {o:?} {other:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ac_21_generated_robot_starts() {
+    for seed in 1..=5 {
+        let arena = generated(seed);
+        assert_eq!(arena.robot_lines.len(), 8, "seed {seed}");
+        let mut robots: Vec<(f64, f64)> = Vec::new();
+        for (i, line) in arena.robot_lines.iter().enumerate() {
+            let prefix = format!("robot {}: hp=100 x=", i + 1);
+            assert!(line.starts_with(&prefix), "seed {seed}: {line}");
+            let v = values(line);
+            assert!(v[1].ends_with(".00"), "seed {seed}: {line}");
+            assert!(v[2].ends_with(".00"), "seed {seed}: {line}");
+            let (x, y): (f64, f64) = (v[1].parse().unwrap(), v[2].parse().unwrap());
+            assert!((16.0..=1264.0).contains(&x), "seed {seed}: {line}");
+            assert!((16.0..=944.0).contains(&y), "seed {seed}: {line}");
+            for o in &arena.obstacles {
+                assert!(point_gap(x, y, o) >= 16.0, "seed {seed}: {line} {o:?}");
+            }
+            for &(ox, oy) in &robots {
+                let d: f64 = (x - ox).hypot(y - oy);
+                assert!(d >= 200.0, "seed {seed}: {line} vs ({ox}, {oy})");
+            }
+            robots.push((x, y));
+        }
+    }
+}
+
+// AC-22 gives the upper bound as the literal 6.2832.
+#[allow(clippy::approx_constant)]
+#[test]
+fn ac_22_generated_start_angle_is_in_range() {
+    let (stdout, stderr, code) = seeded(1, &["angle-probe.lua", "idle.lua"]);
+    assert_eq!(code, 0, "stdout: {stdout} stderr: {stderr}");
+    let angle = stderr
+        .strip_prefix("robot 1: frame 0: ")
+        .and_then(|rest| rest.strip_suffix('\n'))
+        .unwrap_or_else(|| panic!("unexpected stderr: {stderr:?}"));
+    assert!(
+        !angle.is_empty() && angle.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+        "stderr: {stderr:?}"
+    );
+    let a: f64 = angle.parse().expect("decimal number");
+    assert!((0.0..=6.2832).contains(&a), "angle {a}");
+}
+
+// --- Movement ---
+
+#[test]
+fn ac_23_half_speed_for_20_frames() {
+    check_line(
+        "duel.layout",
+        &["half-speed-20.lua", "idle.lua"],
+        "robot 1:",
+        "robot 1: hp=100 x=150.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_24_turn_then_step() {
+    check_line(
+        "duel.layout",
+        &["turn-then-step.lua", "idle.lua"],
+        "robot 1:",
+        "robot 1: hp=100 x=100.00 y=305.00 angle=1.57",
+    );
+}
+
+#[test]
+fn ac_25_robot_stops_at_field_edge() {
+    check_line(
+        "wall.layout",
+        &["drive.lua", "idle.lua"],
+        "robot 1:",
+        "robot 1: hp=100 x=1264.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_26_robot_stops_at_other_robot() {
+    let (stdout, stderr, code) = sim("bump-robot.layout", &["drive.lua", "idle.lua"]);
+    assert_eq!((stderr.as_str(), code), ("", 0), "stdout: {stdout}");
+    let robots: Vec<&str> = stdout.lines().filter(|l| l.starts_with("robot ")).collect();
+    assert_eq!(
+        robots,
+        [
+            "robot 1: hp=100 x=165.00 y=300.00 angle=0.00",
+            "robot 2: hp=100 x=200.00 y=300.00 angle=0.00"
+        ]
+    );
+}
+
+#[test]
+fn ac_27_robot_stops_at_obstacle() {
+    check_line(
+        "bump-obstacle.layout",
+        &["drive.lua", "idle.lua"],
+        "robot 1:",
+        "robot 1: hp=100 x=180.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_28_robot_slides_along_obstacle() {
+    check_line(
+        "slide.layout",
+        &["drive-10.lua", "idle.lua"],
+        "robot 1:",
+        "robot 1: hp=100 x=180.61 y=335.36 angle=0.79",
+    );
+}
+
+#[test]
+fn ac_29_boost_triples_speed_until_reserve_is_empty() {
+    check_line(
+        "duel.layout",
+        &["boost.lua", "idle.lua"],
+        "robot 1:",
+        "robot 1: hp=100 x=260.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_30_boost_reserve_drains_and_refills() {
+    check_stderr(
+        "duel.layout",
+        &["boost-probe.lua", "idle.lua"],
+        &["robot 1: frame 20: 95.0"],
+    );
+}
+
+// --- Weapons and bullets ---
+
+#[test]
+fn ac_31_one_cannon_shot_hits() {
+    check_report(
+        "duel.layout",
+        &["cannon-once.lua", "idle.lua"],
+        "seed: 0\n\
+frames: 3600\n\
+result: win 1\n\
+robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
+robot 2: hp=80 x=500.00 y=300.00 angle=0.00\n",
+    );
+}
+
+#[test]
+fn ac_32_both_weapons_fire_in_one_frame() {
+    check_line(
+        "duel.layout",
+        &["both-once.lua", "idle.lua"],
+        "robot 2:",
+        "robot 2: hp=76 x=500.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_33_cannon_fire_interval() {
+    check_line(
+        "duel.layout",
+        &["cannon-150.lua", "idle.lua"],
+        "robot 2:",
+        "robot 2: hp=60 x=500.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_34_machine_gun_fire_interval() {
+    check_line(
+        "duel.layout",
+        &["mg-50.lua", "idle.lua"],
+        "robot 2:",
+        "robot 2: hp=88 x=500.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_35_cannon_reload_and_last_robot_wins() {
+    check_report(
+        "three-in-line.layout",
+        &["cannon-always.lua", "idle.lua", "idle.lua"],
+        "seed: 0\n\
+frames: 1122\n\
+result: win 1\n\
+robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
+robot 2: destroyed at frame 419\n\
+robot 3: destroyed at frame 1121\n",
+    );
+}
+
+#[test]
+fn ac_36_machine_gun_reload_and_win() {
+    check_report(
+        "duel.layout",
+        &["mg-always.lua", "idle.lua"],
+        "seed: 0\n\
+frames: 673\n\
+result: win 1\n\
+robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
+robot 2: destroyed at frame 672\n",
+    );
+}
+
+#[test]
+fn ac_37_cannon_ammo_and_wait_after_a_shot() {
+    check_stderr(
+        "duel.layout",
+        &["cannon-probe.lua", "idle.lua"],
+        &["robot 1: frame 1: 4 99"],
+    );
+}
+
+#[test]
+fn ac_38_machine_gun_reload_state() {
+    check_stderr(
+        "far.layout",
+        &["mg-reload-probe.lua", "idle.lua"],
+        &["robot 1: frame 580: 0 199 20 0"],
+    );
+}
+
+#[test]
+fn ac_39_obstacle_blocks_the_shot() {
+    check_line(
+        "blocked-shot.layout",
+        &["cannon-once.lua", "idle.lua"],
+        "result:",
+        "result: draw 1 2",
+    );
+}
+
+#[test]
+fn ac_40_no_survivors() {
+    check_report(
+        "face-off.layout",
+        &["cannon-always.lua", "cannon-always.lua"],
+        "seed: 0\n\
+frames: 420\n\
+result: no survivors\n\
+robot 1: destroyed at frame 419\n\
+robot 2: destroyed at frame 419\n",
+    );
+}
+
+#[test]
+fn ac_41_bullet_leaving_the_field_is_removed() {
+    check_stderr(
+        "near-wall.layout",
+        &["bullet-count-5.lua", "idle.lua"],
+        &["robot 1: frame 5: 0 1 1 1 1 0"],
+    );
+}
+
+// --- Lua script ---
+
+#[test]
+fn ac_42_sandbox_hides_unsafe_globals() {
+    check_stderr(
+        "duel.layout",
+        &["sandbox-probe.lua", "idle.lua"],
+        &[
+            "robot 1: frame 0: nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil table table table",
+        ],
+    );
+}
+
+#[test]
+fn ac_43_globals_persist_per_robot() {
+    check_stderr(
+        "duel.layout",
+        &["counter.lua", "counter.lua"],
+        &["robot 1: frame 2: 3", "robot 2: frame 2: 3"],
+    );
+}
+
+#[test]
+fn ac_44_math_random_is_seeded() {
+    let first = seeded(7, &["random-walk.lua"; 3]);
+    let second = seeded(7, &["random-walk.lua"; 3]);
+    assert_eq!((first.1.as_str(), first.2), ("", 0));
+    assert!(!first.0.is_empty());
+    assert_eq!(first, second);
+}
+
+#[test]
+fn ac_45_update_error_is_reported_once() {
+    assert_eq!(
+        sim("duel.layout", &["error-always.lua", "idle.lua"]),
+        (
+            IDLE_REPORT.to_string(),
+            "robot 1: frame 0: boom\n".to_string(),
+            0
+        )
+    );
+}
+
+#[test]
+fn ac_46_update_instruction_limit() {
+    assert_eq!(
+        sim("duel.layout", &["loop-once.lua", "idle.lua"]),
+        (
+            IDLE_REPORT.to_string(),
+            "robot 1: frame 0: instruction limit exceeded\n".to_string(),
+            0
+        )
+    );
+}
+
+#[test]
+fn ac_47_update_memory_limit() {
+    assert_eq!(
+        sim("duel.layout", &["memory-once.lua", "idle.lua"]),
+        (
+            IDLE_REPORT.to_string(),
+            "robot 1: frame 0: memory limit exceeded\n".to_string(),
+            0
+        )
+    );
+}
+
+#[test]
+fn ac_48_throttle_and_turn_are_clamped() {
+    check_line(
+        "duel.layout",
+        &["clamp.lua", "idle.lua"],
+        "robot 1:",
+        "robot 1: hp=100 x=104.94 y=299.22 angle=6.13",
+    );
+}
+
+#[test]
+fn ac_49_wrong_value_types_count_as_defaults() {
+    check_report("duel.layout", &["wrong-types.lua", "idle.lua"], IDLE_REPORT);
+}
+
+#[test]
+fn ac_50_non_table_return_counts_as_empty() {
+    check_report("duel.layout", &["not-a-table.lua", "idle.lua"], IDLE_REPORT);
+}
+
+#[test]
+fn ac_51_changing_input_has_no_effect() {
+    check_report("duel.layout", &["mutate.lua", "idle.lua"], IDLE_REPORT);
+}
+
+#[test]
+fn ac_52_input_self() {
+    check_stderr(
+        "duel.layout",
+        &["self-probe.lua", "idle.lua"],
+        &["robot 1: frame 0: 1 100.00 300.00 0.00 0.00 0.00 100 100.0 5 0 20 0"],
+    );
+}
+
+#[test]
+fn ac_53_input_frame_field_and_view_radius() {
+    check_stderr(
+        "duel.layout",
+        &["top-probe.lua", "idle.lua"],
+        &["robot 1: frame 3: 3 1280 960 400"],
+    );
+}
+
+#[test]
+fn ac_54_enemy_in_view() {
+    check_stderr(
+        "duel.layout",
+        &["enemy-probe.lua", "idle.lua"],
+        &["robot 1: frame 1: 2 500.00 300.00 0.00 0.00 0.00 100"],
+    );
+}
+
+#[test]
+fn ac_55_enemy_out_of_view() {
+    check_stderr(
+        "far.layout",
+        &["enemy-probe.lua", "idle.lua"],
+        &["robot 1: frame 1: none"],
+    );
+}
+
+#[test]
+fn ac_56_enemy_velocity() {
+    check_stderr(
+        "approach.layout",
+        &["enemy-probe.lua", "drive.lua"],
+        &["robot 1: frame 1: 2 305.00 300.00 100.00 0.00 0.00 100"],
+    );
+}
+
+#[test]
+fn ac_57_obstacle_in_view() {
+    check_stderr(
+        "obstacle-view.layout",
+        &["obstacle-probe.lua", "idle.lua"],
+        &["robot 1: frame 0: 1 500 250 40 100"],
+    );
+}
+
+#[test]
+fn ac_58_input_bullets() {
+    check_stderr(
+        "duel.layout",
+        &["bullet-probe.lua", "idle.lua"],
+        &["robot 1: frame 1: 1 120.00 300.00 400.00 0.00 cannon 1"],
+    );
+}
+
+#[test]
+fn ac_59_bullet_enters_view() {
+    check_stderr(
+        "bullet-view.layout",
+        &["cannon-once.lua", "bullet-count-2.lua"],
+        &["robot 2: frame 2: 0 0 1"],
+    );
+}
+
+// --- Sample bots ---
+
+#[test]
+fn ac_60_sample_bots_run_without_error() {
+    // `run` starts the binary in the repository root, so the paths are as in the AC.
+    let (stdout, stderr, code) = run(&[
+        "--seed",
+        "1",
+        "bots/hunter.lua",
+        "bots/patrol.lua",
+        "bots/sitting-duck.lua",
+    ]);
+    assert_eq!((stderr.as_str(), code), ("", 0), "stdout: {stdout}");
+    assert_eq!(stdout.lines().next(), Some("seed: 1"));
+}
+
+// --- Beyond the ACs ---
+
+/// Runs a duel of a temporary bot with body `code` (in a directory named
+/// after `test`) against `idle.lua`.
+fn sim_temp_bot(test: &str, code: &str) -> (String, String, i32) {
+    let dir = std::env::temp_dir().join(format!("luabots-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temporary directory");
+    let bot = dir.join("bot.lua");
+    std::fs::write(&bot, code).expect("temporary bot");
+    let result = run(&[
+        "--layout",
+        &fx("duel.layout"),
+        bot.to_str().expect("UTF-8 path"),
+        &fx("idle.lua"),
+    ]);
+    std::fs::remove_dir_all(&dir).expect("clean up");
+    result
+}
+
+/// The match ends with the idle report and exactly one FR-36 line of robot 1.
+fn check_one_error_line(result: (String, String, i32)) {
+    let (stdout, stderr, code) = result;
+    assert_eq!(
+        (stdout.as_str(), code),
+        (IDLE_REPORT, 0),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.starts_with("robot 1: frame 0: "), "stderr: {stderr}");
+    assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
+}
+
+#[test]
+fn fr_33_close_handler_cannot_be_installed() {
+    check_one_error_line(sim_temp_bot(
+        "close-table",
+        "function update(input)
+  if input.frame == 0 then
+    while true do
+      local x <close> = setmetatable({}, {__close = function() error('swallowed') end})
+      while true do end
+    end
+  end
+  return {}
+end
+",
+    ));
+}
+
+#[test]
+fn fr_33_string_metatable_cannot_get_a_close_handler() {
+    check_one_error_line(sim_temp_bot(
+        "close-string",
+        "function update(input)
+  if input.frame == 0 then
+    string.__close = error
+    local x <close> = 's'
+    while true do end
+  end
+  return {}
+end
+",
+    ));
+}
+
+#[test]
+fn fr_33_gc_handler_cannot_be_installed() {
+    check_one_error_line(sim_temp_bot(
+        "gc",
+        "function update(input)
+  if input.frame == 0 then
+    setmetatable({}, {__gc = function() while true do end end})
+  end
+  return {}
+end
+",
+    ));
+}
+
+#[test]
+fn fr_33_errors_cannot_be_caught_with_pcall() {
+    check_one_error_line(sim_temp_bot(
+        "pcall-loop",
+        "function update(input)
+  if input.frame == 0 then
+    while true do
+      pcall(function() while true do end end)
+    end
+  end
+  return {}
+end
+",
+    ));
+}
+
+#[test]
+fn fr_33_pcall_with_many_results_does_not_abort() {
+    check_one_error_line(sim_temp_bot(
+        "pcall-many",
+        "function update(input)
+  if input.frame == 0 then
+    local t = {}
+    for i = 1, 60 do t[i] = i end
+    local r = { pcall(table.unpack, t) }
+    error('results=' .. #r, 0)
+  end
+  return {}
+end
+",
+    ));
+}
+
+#[test]
+fn fr_37_state_stays_usable_after_the_instruction_limit() {
+    // Hits the limit in frames 0 and 5 and drives in the other frames below 10.
+    let (stdout, stderr, code) = sim_temp_bot(
+        "limit-twice",
+        "function update(input)
+  if input.frame == 0 or input.frame == 5 then while true do end end
+  return { throttle = input.frame < 10 and 100 or 0 }
+end
+",
+    );
+    assert_eq!(
+        (stderr.as_str(), code),
+        ("robot 1: frame 0: instruction limit exceeded\n", 0)
+    );
+    let robot_1: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.starts_with("robot 1:"))
+        .collect();
+    assert_eq!(robot_1, ["robot 1: hp=100 x=140.00 y=300.00 angle=0.00"]);
+}

@@ -5,6 +5,8 @@ function update(input)
       tostring(debug), tostring(coroutine), tostring(utf8),
       tostring(load), tostring(loadfile), tostring(dofile),
       tostring(print), tostring(collectgarbage),
+      tostring(setmetatable), tostring(getmetatable),
+      tostring(pcall), tostring(xpcall),
       type(math), type(string), type(table)
     }, " "), 0)
   end

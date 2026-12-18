@@ -4,3 +4,8 @@
 //! run a match and show or print it.
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
+
+pub mod arena;
+pub mod battle;
+pub mod layout;
+pub mod script;
