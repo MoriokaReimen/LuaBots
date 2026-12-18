@@ -7,6 +7,7 @@
 
 pub mod arena;
 pub mod battle;
+pub mod editor;
 pub mod hud;
 pub mod layout;
 pub mod script;

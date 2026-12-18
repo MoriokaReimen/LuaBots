@@ -3,7 +3,7 @@ type: Requirement
 title: Game window
 description: The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T00:30:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T02:00:00Z" }
 ---
 
 # Game window
@@ -65,8 +65,8 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 - FR-25: The Welcome Page shows the picture `welcome.png` (320 × 240) as its background, drawn with one scale factor at the largest size that fits in the window, centered, without smoothing. Over the picture are the title `LuaBots`, centered in its upper third, and a button `Start Game`, centered horizontally at three quarters of the picture's height.
 - FR-26: Clicking `Start Game`, or pressing Enter on the Welcome Page, opens the Code editor.
 - FR-27: Pressing Escape during a match, running or ended, opens the Code editor. Pressing Escape on the Welcome Page or in the Code editor ends the command. Closing the window ends the command on every screen. The exit code is 0.
-- FR-28: (interim, until the Code editor feature is built) The Code editor screen shows the text `Code editor` and a button `Play`. Clicking `Play`, or pressing Enter, starts a match with the template of FR-29 as the player's code.
-- FR-29: A match has the player's robot (ID 1, file name `player.lua`) and three enemies whose Lua code is built into the binary from `bots/`: `hunter.lua` (ID 2), `patrol.lua` (ID 3) and `sitting-duck.lua` (ID 4). The template `bots/template.lua`, also built into the binary, is a robot that loads and runs a match without any error. Every match starts new: new Lua states, frame 0, the arena of FR-6.
+- FR-28: (removed; the Code editor screen is specified in [Code editor](../code-editor/requirement.md))
+- FR-29: A match has the player's robot (ID 1, file name `player.lua`) and three enemies whose Lua code is built into the binary from `bots/`: `hunter.lua` (ID 2), `patrol.lua` (ID 3) and `sitting-duck.lua` (ID 4). The player's code is the code of the Code editor (Code editor FR-9). The template `bots/template.lua`, also built into the binary, is a robot that loads and runs a match without any error. Every match starts new: new Lua states, frame 0, the arena of FR-6.
 
 ### Status cards
 - FR-30: Each robot has a status card. The cards are in a column in ID order: the first card's top-left corner is at field position (8, 36), a card is 280 field units wide and 104 high, and the next card starts 112 below. Cards are drawn with the scale of FR-9.
@@ -106,7 +106,7 @@ Where such an AC names a pure function, a unit test of that function covers it.
 - AC-20 (FR-35): The boost-row function gives fraction 0.805 and `80%` for a reserve of 80.5 with boost available, and fraction 0.4 and `RECHARGE 40%` for a reserve of 40 with boost unavailable (unit test).
 - AC-21 (FR-32): The title function gives `#1 player.lua (you)` for robot 1 and `#3 patrol.lua` for robot 3 (unit test).
 - AC-22 (FR-29): When `luabots-sim --seed 1 bots/template.lua bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua` (paths from the repository root), then the exit code is 0 and stderr is empty. The built-in code of the template and of the three enemies loads without error (unit test).
-- AC-23 (FR-24, FR-25, FR-26, FR-27, FR-28, manual): The game starts with the Welcome Page; `Start Game` opens the Code editor screen; `Play` starts a match; Escape in the match opens the Code editor again; a second `Play` starts a new match from frame 0.
+- AC-23 (FR-24, FR-25, FR-26, FR-27, manual): The game starts with the Welcome Page; `Start Game` opens the Code editor screen; `Play` starts a match; Escape in the match opens the Code editor again; a second `Play` starts a new match from frame 0.
 - AC-24 (FR-21, FR-30, FR-31, FR-32, FR-36, FR-37, manual): During a match, four status cards are in the top-left corner and their bars change with shots, reloads and boost use; a destroyed robot's card is dim and says `DESTROYED`; every living robot has a view circle in its color; a robot that moves under a card stays fully visible.
 
 ## Out of Scope
