@@ -97,22 +97,31 @@ fn clock_seed() -> u64 {
 /// Escape is pressed (FR-10, FR-11). `files` are the Lua paths by robot.
 async fn show(mut game: Match, seed: u64, files: Vec<String>) {
     let mut pending = 0.0;
+    // 0.05 s ticks since the match ended; they let explosions finish (FR-16).
+    let mut ticks_after_end = 0u32;
     while !is_key_pressed(KeyCode::Escape) {
         pending += f64::from(get_frame_time());
         while pending >= FRAME_SECONDS {
             pending -= FRAME_SECONDS;
+            if game.result().is_some() {
+                ticks_after_end = ticks_after_end.saturating_add(1);
+            }
             for line in game.step() {
                 eprintln!("{line}");
             }
         }
         clear_background(BLACK);
-        draw_field(&game, &View::current());
+        let view = View::current();
+        draw_field(&game, &view);
+        // Texts go between the field and the units (FR-21).
         draw_texts(&game, seed, &files);
+        let frames = game.frames().saturating_add(ticks_after_end);
+        draw_units(&game, frames, &view);
         next_frame().await;
     }
 }
 
-/// Draws the field with its obstacles, robots, explosions and bullets.
+/// Draws the field background with its obstacles (FR-12).
 fn draw_field(game: &Match, view: &View) {
     let (left, top) = view.point(0.0, 0.0);
     let (width, height) = (view.len(FIELD_WIDTH), view.len(FIELD_HEIGHT));
@@ -121,10 +130,16 @@ fn draw_field(game: &Match, view: &View) {
         let (x, y) = view.point(o.x, o.y);
         draw_rectangle(x, y, view.len(o.width), view.len(o.height), LIGHTGRAY);
     }
+}
+
+/// Draws the robots, explosions and bullets. `frames` is the number of
+/// 0.05 s ticks since the match started, which keeps counting after the
+/// match ends so that explosions finish (FR-16).
+fn draw_units(game: &Match, frames: u32, view: &View) {
     for robot in game.robots() {
         match robot.destroyed_at {
             None => draw_robot(robot, view),
-            Some(frame) => draw_explosion(robot, hud::explosion_radius(game.frames(), frame), view),
+            Some(frame) => draw_explosion(robot, hud::explosion_radius(frames, frame), view),
         }
     }
     for bullet in game.bullets() {
@@ -154,11 +169,24 @@ fn draw_robot(robot: &Robot, view: &View) {
         radius * 1.5,
         WHITE,
     );
-    let (bar_top, bar_height) = (y - radius * 1.75, radius * 0.375);
+    let bar_height = radius * 0.375;
+    let bar_top = bar_top(y, radius, view.top);
     let filled = f64::from(robot.hp.max(0)) / f64::from(START_HP);
     draw_rectangle(x - radius, bar_top, radius * 2.0, bar_height, MAROON);
     let bar_width = radius * 2.0 * filled as f32;
     draw_rectangle(x - radius, bar_top, bar_width, bar_height, GREEN);
+}
+
+/// Window y of the top of the HP bar of a robot drawn at window y `y` with
+/// window radius `radius`: above the robot, or below it when the bar would
+/// be above the field's top edge `field_top` (FR-14).
+fn bar_top(y: f32, radius: f32, field_top: f32) -> f32 {
+    let above = y - radius * 1.75;
+    if above < field_top {
+        y + radius * 1.375
+    } else {
+        above
+    }
 }
 
 /// Draws the explosion of the destroyed `robot` while it has a `radius`
@@ -188,5 +216,22 @@ fn draw_texts(game: &Match, seed: u64, files: &[String]) {
         let x = (screen_width() - size.width) / 2.0;
         let y = (screen_height() + size.height) / 2.0;
         draw_text(banner, x, y, f32::from(BANNER_SIZE), WHITE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fr_14_bar_is_above_the_robot_inside_the_field() {
+        assert_eq!(bar_top(100.0, 16.0, 0.0), 72.0);
+        assert_eq!(bar_top(28.0, 16.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn fr_14_bar_is_below_the_robot_at_the_top_edge() {
+        assert_eq!(bar_top(16.0, 16.0, 0.0), 38.0);
+        assert_eq!(bar_top(80.0, 8.0, 70.0), 91.0);
     }
 }
