@@ -299,6 +299,29 @@ fn bullet_table(lua: &Lua, bullet: &Bullet) -> mlua::Result<Value> {
     record(lua, fields)
 }
 
+/// Checks the number of Lua files given on the command line.
+///
+/// `count` is the number of files. Returns the message (without the
+/// `error: ` prefix) of the usage error when it is not 2 to 8.
+pub fn check_file_count(count: usize) -> Result<(), String> {
+    if (2..=8).contains(&count) {
+        Ok(())
+    } else {
+        Err(format!("expected 2 to 8 Lua files, got {count}"))
+    }
+}
+
+/// Loads one script per path with [`Script::load`]; the robot IDs are 1, 2, …
+/// in the order of `paths`, and `seed` is the match seed.
+///
+/// Stops at the first file that fails to load and returns its message.
+pub fn load_all(paths: &[String], seed: u64) -> Result<Vec<Script>, String> {
+    (1..)
+        .zip(paths)
+        .map(|(id, path)| Script::load(path, seed, id))
+        .collect()
+}
+
 /// Returns the first line of a Lua error message, without its line ending
 /// (FR-7, FR-36). An empty message gives an empty string.
 pub fn first_line(message: &str) -> &str {

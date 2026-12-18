@@ -8,7 +8,7 @@ use clap::Parser;
 use luabots::arena::{self, Arena};
 use luabots::battle::Match;
 use luabots::layout::parse_layout;
-use luabots::script::Script;
+use luabots::script;
 
 /// Runs one match between 2 to 8 Lua-controlled robots and prints the result.
 #[derive(Parser)]
@@ -26,9 +26,8 @@ struct Args {
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    let count = args.files.len();
-    if !(2..=8).contains(&count) {
-        eprintln!("error: expected 2 to 8 Lua files, got {count}");
+    if let Err(message) = script::check_file_count(args.files.len()) {
+        eprintln!("error: {message}");
         return ExitCode::from(2);
     }
     match run(&args) {
@@ -50,10 +49,7 @@ fn run(args: &Args) -> Result<String, String> {
         Some(path) => read_layout(path, args.files.len())?,
         None => arena::generate(args.seed, args.files.len()),
     };
-    let scripts = (1..)
-        .zip(&args.files)
-        .map(|(id, path)| Script::load(path, args.seed, id))
-        .collect::<Result<Vec<_>, _>>()?;
+    let scripts = script::load_all(&args.files, args.seed)?;
     let mut game = Match::new(scripts, arena);
     while game.result().is_none() {
         for line in game.step() {

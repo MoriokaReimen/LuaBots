@@ -2,10 +2,12 @@
 name = "luabots"
 version = "0.1.0"
 edition = "2024"
+default-run = "luabots"
 description = "2D pixel simulation game: control bots with Lua and beat opponents"
 license = "MIT"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 fastrand = "2.5.0"
+macroquad = { version = "0.4.16", default-features = false }
 mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
