@@ -10,7 +10,7 @@ use crate::battle::MAX_FRAMES;
 ///
 /// `window_width` and `window_height` are the window size in pixels. Returns
 /// `(scale, offset_x, offset_y)`: the one scale factor used for both axes
-/// (the largest at which the whole 1280 × 960 field fits) and the top-left
+/// (the largest at which the whole 1920 × 1440 field fits) and the top-left
 /// corner of the field that centers it in the window.
 pub fn fit(window_width: f64, window_height: f64) -> (f64, f64, f64) {
     let scale = (window_width / FIELD_WIDTH).min(window_height / FIELD_HEIGHT);
@@ -78,21 +78,21 @@ fn survivor_banner(result: &str) -> &'static str {
 ///
 /// `frames` is the number of frames simulated so far and `destroyed_at` the
 /// index of the frame in which the robot was destroyed. Returns the radius,
-/// growing from 16 to 48 over the 10 match frames after the destruction, or
+/// growing from 24 to 72 over the 10 match frames after the destruction, or
 /// `None` once those frames have passed.
 pub fn explosion_radius(frames: u32, destroyed_at: u32) -> Option<f64> {
     let age = frames.checked_sub(destroyed_at + 1)?;
-    (age < 10).then(|| ROBOT_RADIUS + 32.0 * f64::from(age) / 9.0)
+    (age < 10).then(|| ROBOT_RADIUS + 48.0 * f64::from(age) / 9.0)
 }
 
 /// The picture of `explosion.png` used for an explosion (FR-16).
 ///
-/// `radius` is the explosion radius (16 to 48). Returns the index of the
-/// picture in the row of five: `floor((radius − 16) × 5 / 32)`, never more
-/// than 4 (and 0 for a radius below 16).
+/// `radius` is the explosion radius (24 to 72). Returns the index of the
+/// picture in the row of five: `floor((radius − 24) × 5 / 48)`, never more
+/// than 4 (and 0 for a radius below 24).
 pub fn explosion_picture(radius: f64) -> usize {
     // A float-to-integer cast saturates, so a negative value gives 0.
-    (((radius - ROBOT_RADIUS) * 5.0 / 32.0) as usize).min(4)
+    (((radius - ROBOT_RADIUS) * 5.0 / 48.0) as usize).min(4)
 }
 
 #[cfg(test)]
@@ -101,35 +101,35 @@ mod tests {
 
     #[test]
     fn fr_9_native_size_is_unscaled() {
-        assert_eq!(fit(1280.0, 960.0), (1.0, 0.0, 0.0));
+        assert_eq!(fit(1920.0, 1440.0), (1.0, 0.0, 0.0));
     }
 
     #[test]
     fn fr_9_width_limited_window_centers_vertically() {
-        assert_eq!(fit(640.0, 600.0), (0.5, 0.0, 60.0));
+        assert_eq!(fit(960.0, 900.0), (0.5, 0.0, 90.0));
     }
 
     #[test]
     fn fr_9_height_limited_window_centers_horizontally() {
-        assert_eq!(fit(3000.0, 1920.0), (2.0, 220.0, 0.0));
+        assert_eq!(fit(4500.0, 2880.0), (2.0, 330.0, 0.0));
     }
 
     #[test]
-    fn fr_16_explosion_grows_from_16_to_48_over_10_frames() {
+    fn fr_16_explosion_grows_from_24_to_72_over_10_frames() {
         // Destroyed in frame 5: 6 frames are simulated right after it.
-        assert_eq!(explosion_radius(6, 5), Some(16.0));
-        assert_eq!(explosion_radius(15, 5), Some(48.0));
+        assert_eq!(explosion_radius(6, 5), Some(24.0));
+        assert_eq!(explosion_radius(15, 5), Some(72.0));
         assert_eq!(explosion_radius(16, 5), None);
         let mid = explosion_radius(10, 5).expect("still exploding");
-        assert!(16.0 < mid && mid < 48.0);
+        assert!(24.0 < mid && mid < 72.0);
     }
 
     #[test]
     fn fr_16_explosion_picture_values_of_ac_15() {
-        assert_eq!(explosion_picture(16.0), 0);
-        assert_eq!(explosion_picture(32.0), 2);
-        assert_eq!(explosion_picture(44.8), 4);
-        assert_eq!(explosion_picture(48.0), 4);
+        assert_eq!(explosion_picture(24.0), 0);
+        assert_eq!(explosion_picture(48.0), 2);
+        assert_eq!(explosion_picture(67.2), 4);
+        assert_eq!(explosion_picture(72.0), 4);
     }
 
     #[test]

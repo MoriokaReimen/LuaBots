@@ -2,11 +2,11 @@
 //! FR-18) and the geometry helpers the engine needs (FR-11).
 
 /// Width of the field (FR-10).
-pub const FIELD_WIDTH: f64 = 1280.0;
+pub const FIELD_WIDTH: f64 = 1920.0;
 /// Height of the field (FR-10).
-pub const FIELD_HEIGHT: f64 = 960.0;
+pub const FIELD_HEIGHT: f64 = 1440.0;
 /// Radius of a robot (FR-11).
-pub const ROBOT_RADIUS: f64 = 16.0;
+pub const ROBOT_RADIUS: f64 = 24.0;
 
 /// An axis-aligned rectangle given by its top-left corner, width and height.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,9 +88,15 @@ fn try_generate(rng: &mut fastrand::Rng, robot_count: usize) -> Option<Arena> {
 fn random_obstacle(rng: &mut fastrand::Rng) -> Obstacle {
     let width = rng.u32(40..=160);
     let height = rng.u32(40..=160);
+    // The field size and the gap are whole numbers, so the casts are exact.
+    let (gap, right, bottom) = (
+        OBSTACLE_GAP as u32,
+        (FIELD_WIDTH - OBSTACLE_GAP) as u32,
+        (FIELD_HEIGHT - OBSTACLE_GAP) as u32,
+    );
     Obstacle {
-        x: f64::from(rng.u32(48..=1232 - width)),
-        y: f64::from(rng.u32(48..=912 - height)),
+        x: f64::from(rng.u32(gap..=right - width)),
+        y: f64::from(rng.u32(gap..=bottom - height)),
         width: f64::from(width),
         height: f64::from(height),
     }
@@ -98,9 +104,11 @@ fn random_obstacle(rng: &mut fastrand::Rng) -> Obstacle {
 
 /// A random robot start inside the field (FR-17, FR-18).
 fn random_robot(rng: &mut fastrand::Rng) -> RobotStart {
+    // The field size and the robot radius are whole numbers, so the casts are exact.
+    let radius = ROBOT_RADIUS as u32;
     RobotStart {
-        x: f64::from(rng.u32(16..=1264)),
-        y: f64::from(rng.u32(16..=944)),
+        x: f64::from(rng.u32(radius..=FIELD_WIDTH as u32 - radius)),
+        y: f64::from(rng.u32(radius..=FIELD_HEIGHT as u32 - radius)),
         angle: rng.f64() * std::f64::consts::TAU,
     }
 }
@@ -207,6 +215,14 @@ mod tests {
     }
 
     #[test]
+    fn fr_10_fr_11_field_and_robot_size() {
+        assert_eq!(
+            (FIELD_WIDTH, FIELD_HEIGHT, ROBOT_RADIUS),
+            (1920.0, 1440.0, 24.0)
+        );
+    }
+
+    #[test]
     fn fr_11_point_rect_distance() {
         assert_eq!(point_rect_distance(300.0, 300.0, &RECT), 0.0); // inside
         assert_eq!(point_rect_distance(280.0, 250.0, &RECT), 0.0); // corner
@@ -307,12 +323,12 @@ mod tests {
             for (i, r) in arena.robots.iter().enumerate() {
                 assert_eq!(r.x.fract(), 0.0, "seed {seed}: {r:?}");
                 assert_eq!(r.y.fract(), 0.0, "seed {seed}: {r:?}");
-                assert!((16.0..=1264.0).contains(&r.x), "seed {seed}: {r:?}");
-                assert!((16.0..=944.0).contains(&r.y), "seed {seed}: {r:?}");
+                assert!((24.0..=1896.0).contains(&r.x), "seed {seed}: {r:?}");
+                assert!((24.0..=1416.0).contains(&r.y), "seed {seed}: {r:?}");
                 assert!((0.0..TAU).contains(&r.angle), "seed {seed}: {r:?}");
                 for o in &arena.obstacles {
                     assert!(
-                        point_rect_distance(r.x, r.y, o) >= 16.0,
+                        point_rect_distance(r.x, r.y, o) >= 24.0,
                         "seed {seed}: {r:?} {o:?}"
                     );
                 }
