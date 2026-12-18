@@ -62,6 +62,13 @@ impl BulletKind {
         }
     }
 
+    /// Frames from the shot that empties the magazine until the weapon is
+    /// ready again with a full magazine (FR-27): 300 for the cannon, 200 for
+    /// the machine gun.
+    pub fn reload(self) -> u32 {
+        self.delay(0)
+    }
+
     /// Frames from a shot to the next one: the fire interval, or the reload
     /// time when the shot emptied the magazine (`ammo_left` is 0).
     fn delay(self, ammo_left: u32) -> u32 {
@@ -125,6 +132,12 @@ impl Robot {
     /// Whether the robot is still in the match.
     pub fn is_alive(&self) -> bool {
         self.destroyed_at.is_none()
+    }
+
+    /// Whether boost is unavailable: the reserve ran empty and is not yet
+    /// back at 100 (FR-24).
+    pub fn boost_unavailable(&self) -> bool {
+        self.boost_locked
     }
 
     fn weapon_mut(&mut self, kind: BulletKind) -> &mut Weapon {
@@ -516,6 +529,44 @@ mod tests {
     fn fr_10_tiny_negative_angle_stays_below_two_pi() {
         let angle = normalize_angle(-1e-20);
         assert!((0.0..TAU).contains(&angle), "{angle}");
+    }
+
+    #[test]
+    fn fr_27_reload_frames_of_each_weapon() {
+        assert_eq!(BulletKind::Cannon.reload(), 300);
+        assert_eq!(BulletKind::MachineGun.reload(), 200);
+    }
+
+    /// A robot whose boost reserve is `boost_left`, locked or not.
+    fn robot(boost_left: f64, boost_locked: bool) -> Robot {
+        let weapon = Weapon {
+            ammo: 0,
+            ready_at: 0,
+        };
+        Robot {
+            id: 1,
+            x: 0.0,
+            y: 0.0,
+            angle: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            hp: START_HP,
+            boost_left,
+            cannon: weapon,
+            machine_gun: weapon,
+            destroyed_at: None,
+            boost_locked,
+            error_reported: false,
+        }
+    }
+
+    #[test]
+    fn fr_24_boost_is_unavailable_only_while_locked() {
+        assert!(!robot(BOOST_MAX, false).boost_unavailable());
+        // Not empty yet: a low reserve alone does not make boost unavailable.
+        assert!(!robot(0.5, false).boost_unavailable());
+        assert!(robot(0.0, true).boost_unavailable());
+        assert!(robot(99.5, true).boost_unavailable());
     }
 
     #[test]

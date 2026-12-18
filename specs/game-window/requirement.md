@@ -1,48 +1,49 @@
 ---
 type: Requirement
 title: Game window
-description: Show one match live in a window, with the player's robot fighting the other Lua-controlled robots.
+description: The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T23:30:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T00:30:00Z" }
 ---
 
 # Game window
 
 ## Summary
 The `luabots` binary is the game the player runs.
-It loads the player's Lua file and the enemy Lua files, opens a window, and shows the match live at 20 frames per second.
+It opens a window with a Welcome Page, then the code editor, and shows each match live at 20 frames per second.
+In a match the player's robot fights three built-in robots.
 The match itself follows every rule of [Battle](../battle/requirement.md); this feature adds no game rule.
 
-Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit points).
+Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit points), ID (identifier).
 `<path>` in a message is a file path as given on the command line. Fixtures named below are in `specs/battle/`.
 
 ## Functional Requirements
 
 ### Command
-- FR-1: `luabots [--seed <N>] <LUA_FILE>...` runs one match in a window. The first Lua file controls the player's robot (ID 1); every other file controls an enemy.
-- FR-2: The number of Lua files must be 2 to 8. Otherwise stderr is `error: expected 2 to 8 Lua files, got <n>`, the exit code is 2, and no window opens.
-- FR-3: Lua files are loaded before the window opens. A file that fails to load gives the same error line as Battle FR-5 to FR-9, the exit code is 1, and no window opens.
+- FR-1: `luabots [--seed <N>]` opens the game window. It takes no file arguments: any other argument is a wrong argument (contract C-3).
+- FR-2: (removed)
+- FR-3: (removed)
 - FR-4: Without `--seed`, the seed is chosen from the system clock. `<N>` is an unsigned 64-bit integer.
-- FR-5: When the match starts, stdout gets the line `seed: <N>`.
-- FR-6: The arena is generated from the seed as in Battle FR-14 to FR-18.
-- FR-7: A robot's runtime errors are written to stderr as in Battle FR-36.
+- FR-5: Before the window opens, stdout gets the line `seed: <N>`.
+- FR-6: Every match of one run has four robots and uses the arena generated from the seed for four robots as in Battle FR-14 to FR-18, so every match of a run starts the same.
+- FR-7: A robot's runtime errors and its `print` output are written to stderr as in Battle FR-36 and FR-48.
 
 ### Window
 - FR-8: The window has the title `LuaBots`, starts at 1920 × 1440 and can be resized.
 - FR-9: The field is drawn with one scale factor for both axes, the largest at which the whole field fits in the window: `min(window width / 1920, window height / 1440)`. The field is centered in the window.
 - FR-10: The match advances one frame for every 0.05 seconds of real time, whatever the drawing rate is.
-- FR-11: When the match has ended, the final state stays on screen until the player closes the window or presses Escape. The command then exits with code 0. Closing the window or pressing Escape during the match also exits with code 0.
+- FR-11: When the match has ended, the final state stays on screen until the player leaves the match (FR-27).
 
 ### Drawing
-- FR-12: The field is covered with the floor sprite, repeated every 64 field units. Each obstacle is covered with the wall sprite, repeated every 32 field units from its top-left corner and cut at its right and bottom edges, with a dark outline.
+- FR-12: The field is covered with the floor sprite `floor.png` (dry ground), repeated every 64 field units. Each obstacle is covered with `hill.png` when its width and its height are both at least 96, and with `rock.png` otherwise. The sprite is repeated every 32 field units from the obstacle's top-left corner and cut at its right and bottom edges, with a dark outline.
 - FR-13: Each living robot is drawn as a 48 × 48 sprite (the 32 × 32 picture, enlarged) centered on the robot and rotated to its angle (the sprite faces right at angle 0). The player's robot uses `robot-player.png` (blue) and every enemy uses `robot-enemy.png` (red).
 - FR-14: Each living robot has its ID drawn beside it and a bar above it whose filled part is `hp / 100` of its length. When the bar above the robot would be outside the field, it is drawn below the robot instead.
 - FR-15: Each bullet is drawn as a sprite centered on it: `shell.png` at 8 × 8 for the cannon, `round.png` at 4 × 4 for the machine gun.
 - FR-16: When a robot is destroyed, an explosion (a circle that grows from radius 24 to radius 72) is drawn at its last position for the next 10 match frames. It is drawn with `explosion.png`, a row of five 32 × 32 pictures, as a square whose side is twice the radius. Picture `floor((radius − 24) × 5 / 48)` (0 to 4, never more than 4) is used. When the match ends during those frames, the explosion still finishes at the same speed (one step per 0.05 seconds) and then disappears.
 
 ### Texts
-- FR-17: The top-left corner shows `seed <N>` and the time left as `<m>:<ss>`. The time left is `ceil((3600 − frames simulated) / 20)` seconds, so it starts at `3:00` and ends at `0:00`.
-- FR-18: Below it, one line per robot shows `#<id> <file name> HP <hp>` for a living robot or `#<id> <file name> destroyed` for a destroyed one. `<file name>` is the last component of the path. The player's line ends with ` (you)`.
+- FR-17: The top-left corner of the field shows `seed <N>` and the time left as `<m>:<ss>`, in a text 24 field units high. The time left is `ceil((3600 − frames simulated) / 20)` seconds, so it starts at `3:00` and ends at `0:00`.
+- FR-18: (removed; replaced by the status cards of FR-30 to FR-36)
 - FR-19: A banner in the middle of the window shows the player's outcome:
 
   | Situation | Banner |
@@ -54,35 +55,65 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
   | Match ended with a draw that includes robot 1 | `DRAW` |
   | Match ended with a draw that does not include robot 1 | `GAME OVER` |
   | Match ended with no survivors | `GAME OVER` |
-- FR-21: The texts of FR-17 to FR-19 are drawn above the obstacles but below the robots, explosions and bullets, so that no text hides them.
+- FR-21: The layers are drawn in this order, bottom to top: floor, obstacles, view circles (FR-37), status cards and the texts of FR-17 and FR-19, robots, explosions, bullets. So no text or card hides a robot, an explosion or a bullet.
 - FR-22: Sprites are PNG files in `assets/`. They are built into the binary, so the game runs from any directory. They are scaled without smoothing, so pixels stay sharp.
 - FR-23: Each text is drawn with a dark shadow, one pixel down and right, so that it can be read on the floor.
 - FR-20: After the player's robot is destroyed, the match keeps running and stays on screen until it ends.
+
+### Screens
+- FR-24: The window shows one of three screens: the Welcome Page, the Code editor or the Match. It starts with the Welcome Page.
+- FR-25: The Welcome Page shows the picture `welcome.png` (320 × 240) as its background, drawn with one scale factor at the largest size that fits in the window, centered, without smoothing. Over the picture are the title `LuaBots`, centered in its upper third, and a button `Start Game`, centered horizontally at three quarters of the picture's height.
+- FR-26: Clicking `Start Game`, or pressing Enter on the Welcome Page, opens the Code editor.
+- FR-27: Pressing Escape during a match, running or ended, opens the Code editor. Pressing Escape on the Welcome Page or in the Code editor ends the command. Closing the window ends the command on every screen. The exit code is 0.
+- FR-28: (interim, until the Code editor feature is built) The Code editor screen shows the text `Code editor` and a button `Play`. Clicking `Play`, or pressing Enter, starts a match with the template of FR-29 as the player's code.
+- FR-29: A match has the player's robot (ID 1, file name `player.lua`) and three enemies whose Lua code is built into the binary from `bots/`: `hunter.lua` (ID 2), `patrol.lua` (ID 3) and `sitting-duck.lua` (ID 4). The template `bots/template.lua`, also built into the binary, is a robot that loads and runs a match without any error. Every match starts new: new Lua states, frame 0, the arena of FR-6.
+
+### Status cards
+- FR-30: Each robot has a status card. The cards are in a column in ID order: the first card's top-left corner is at field position (8, 36), a card is 280 field units wide and 104 high, and the next card starts 112 below. Cards are drawn with the scale of FR-9.
+- FR-31: A card's background is dark with 60 % opacity. Its left edge has a stripe 4 field units wide, blue for robot 1 and red for every other robot.
+- FR-32: The card of a living robot shows a title and four rows named `HP`, `MG` (machine gun), `CN` (cannon) and `BST` (boost). The title is `#<id> <file name>`; the player's title ends with ` (you)`. Each row has its name, a bar and a value text.
+- FR-33: The `HP` bar is filled to `hp / 100`. It is green when HP is above 50, yellow from 26 to 50 and red up to 25. The value text is `<hp>`.
+- FR-34: A weapon row with ammunition left shows a white bar filled to `ammunition / magazine`, cut into as many segments as the magazine has shots (20 or 5), and the value text `<ammunition>/<magazine>`. A weapon with no ammunition is reloading: its row shows one orange bar filled to `1 − wait / reload` (`wait` as in Battle FR-40, `reload` 200 or 300 frames) and the value text `RELOAD <s>s`, where `<s>` is `wait / 20` with exactly one decimal.
+- FR-35: The `BST` bar is filled to `reserve / 100` and is cyan; the value text is `<p>%`, where `<p>` is the reserve rounded down to an integer. While boost is unavailable (Battle FR-24) the bar is orange and the value text is `RECHARGE <p>%`.
+- FR-36: The card of a destroyed robot is drawn with 40 % of its opacity and shows only the title and the word `DESTROYED`.
+
+### View circles
+- FR-37: Each living robot has a circle of radius 400 (the view radius of Battle FR-44) around its center, filled with 8 % opacity and outlined 2 pixels wide with 50 % opacity, blue for robot 1 and red for every other robot. No part of a circle is visible outside the field. Obstacles do not cut it.
 
 ## Acceptance Criteria
 ACs marked "manual" need a display and a person, so they have no integration test.
 Where such an AC names a pure function, a unit test of that function covers it.
 
-- AC-1 (FR-2): When `luabots` is run without arguments, then stdout is empty, stderr is `error: expected 2 to 8 Lua files, got 0` and the exit code is 2.
-- AC-2 (FR-2): When `luabots idle.lua`, then stdout is empty, stderr is `error: expected 2 to 8 Lua files, got 1` and the exit code is 2.
-- AC-3 (FR-3): When `luabots idle.lua missing.lua` (`missing.lua` does not exist), then stdout is empty, stderr is `error: <path of missing.lua>: cannot read file` and the exit code is 1.
-- AC-4 (FR-3): When `luabots no-update.lua idle.lua`, then stdout is empty, stderr is `error: <path of no-update.lua>: function 'update' is not defined` and the exit code is 1.
-- AC-5 (FR-3): When `luabots idle.lua syntax-error.lua`, then stdout is empty, stderr is a single line that starts with `error: <path of syntax-error.lua>: ` and the exit code is 1.
-- AC-6 (FR-4): When `luabots --seed abc idle.lua idle.lua`, then stdout is empty and the exit code is 2.
-- AC-7 (FR-1, FR-5, FR-6, FR-8, manual): When `luabots --seed 1 bots/hunter.lua bots/patrol.lua`, then a window titled `LuaBots` opens, stdout is `seed: 1`, and running it again shows the same arena.
+- AC-1: (removed)
+- AC-2: (removed)
+- AC-3: (removed)
+- AC-4: (removed)
+- AC-5: (removed)
+- AC-6 (FR-4): When `luabots --seed abc`, then stdout is empty and the exit code is 2.
+- AC-7 (FR-1, FR-5, FR-6, FR-8, manual): When `luabots --seed 1`, then a window titled `LuaBots` opens with the Welcome Page, stdout is `seed: 1`, and two matches of that run show the same arena.
 - AC-8 (FR-9): The scale function gives scale 1 and offset (0, 0) for a 1920 × 1440 window, scale 0.5 and offset (0, 90) for a 960 × 900 window, and scale 2 and offset (330, 0) for a 4500 × 2880 window (unit test).
 - AC-9 (FR-10, FR-17): The time-left function gives `3:00` for 0 frames simulated, `2:59` for 20, `0:01` for 3599 and `0:00` for 3600 (unit test). Manual: the clock on screen counts down one second per real second.
-- AC-10 (FR-12, FR-13, FR-14, FR-15, FR-16, FR-22, FR-23, manual): During the match of AC-7, the floor, brick obstacles, a blue player robot and red enemy robots that turn with their angle, ID and HP bar, and bullets of two sizes are visible with sharp pixels; a destroyed robot is replaced by a short explosion.
+- AC-10 (FR-12, FR-13, FR-14, FR-15, FR-16, FR-22, FR-23, manual): During a match, the dry ground, rock and hill obstacles, a blue player robot and red enemy robots that turn with their angle, ID and HP bar, and bullets of two sizes are visible with sharp pixels; a destroyed robot is replaced by a short explosion.
 - AC-15 (FR-16): The explosion-picture function gives 0 for radius 24, 2 for radius 48, 4 for radius 67.2 and 4 for radius 72 (unit test).
 - AC-14 (FR-14, FR-16, FR-21, manual): A robot at the top edge of the field shows its bar below it; a robot that moves over a text stays fully visible; the explosion of the last robot destroyed in a match disappears within a second.
-- AC-11 (FR-18): The robot-line function gives `#1 hunter.lua HP 80 (you)` for the living player robot loaded from `bots/hunter.lua` with 80 HP, and `#2 patrol.lua destroyed` for destroyed robot 2 loaded from `bots/patrol.lua` (unit test).
+- AC-11: (removed)
 - AC-12 (FR-19, FR-20): The banner function gives the banner of each row of the FR-19 table (unit test). Manual: after the player's robot is destroyed, `GAME OVER` shows while the other robots keep fighting.
-- AC-13 (FR-7, FR-11, manual): When `luabots specs/battle/error-always.lua bots/sitting-duck.lua`, then stderr gets `robot 1: frame 0: boom` once, and pressing Escape closes the window with exit code 0.
+- AC-13 (FR-7, FR-11, FR-27, manual): Pressing Escape during a match and after its end opens the Code editor; pressing Escape there closes the window with exit code 0. A `print` call in a robot's code shows its line on the terminal.
+- AC-16 (FR-1): When `luabots idle.lua`, then stdout is empty and the exit code is 2.
+- AC-17 (FR-12): The hill function gives hill for an obstacle of 96 × 96 and of 160 × 120, and rock for 95 × 160, 160 × 95 and 40 × 40 (unit test).
+- AC-18 (FR-33): The HP-color function gives green for 100 and 51, yellow for 50 and 26, red for 25 and 0 (unit test).
+- AC-19 (FR-34): The weapon-row function gives fraction 0.6 and `12/20` for a machine gun with 12 shots, fraction 0.68 and `RELOAD 3.2s` for a machine gun with 0 shots and wait 64, fraction 0 and `RELOAD 15.0s` for a cannon with 0 shots and wait 300, and fraction 1 and `5/5` for a full cannon; it reports reloading only for the two rows without shots (unit test).
+- AC-20 (FR-35): The boost-row function gives fraction 0.805 and `80%` for a reserve of 80.5 with boost available, and fraction 0.4 and `RECHARGE 40%` for a reserve of 40 with boost unavailable (unit test).
+- AC-21 (FR-32): The title function gives `#1 player.lua (you)` for robot 1 and `#3 patrol.lua` for robot 3 (unit test).
+- AC-22 (FR-29): When `luabots-sim --seed 1 bots/template.lua bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua` (paths from the repository root), then the exit code is 0 and stderr is empty. The built-in code of the template and of the three enemies loads without error (unit test).
+- AC-23 (FR-24, FR-25, FR-26, FR-27, FR-28, manual): The game starts with the Welcome Page; `Start Game` opens the Code editor screen; `Play` starts a match; Escape in the match opens the Code editor again; a second `Play` starts a new match from frame 0.
+- AC-24 (FR-21, FR-30, FR-31, FR-32, FR-36, FR-37, manual): During a match, four status cards are in the top-left corner and their bars change with shots, reloads and boost use; a destroyed robot's card is dim and says `DESTROYED`; every living robot has a view circle in its color; a robot that moves under a card stays fully visible.
 
 ## Out of Scope
 - Any change to the match rules of Battle.
 - A layout file option.
 - Sound.
-- Pausing, restarting or changing the speed of a match.
-- Choosing or editing Lua files inside the window.
+- Pausing or changing the speed of a match.
+- Choosing the enemies or their number.
+- Showing `print` output inside the window.
 - Online play, user accounts and rankings.

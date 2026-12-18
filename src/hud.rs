@@ -1,10 +1,8 @@
 //! Pure layout and text helpers of the game window: no drawing, no I/O, so
 //! they are unit-tested without a display (`specs/game-window/requirement.md`).
 
-use std::path::Path;
-
 use crate::arena::{FIELD_HEIGHT, FIELD_WIDTH, ROBOT_RADIUS};
-use crate::battle::MAX_FRAMES;
+use crate::battle::{BOOST_MAX, BulletKind, MAX_FRAMES};
 
 /// Scale and position of the field in a window (FR-9).
 ///
@@ -31,20 +29,96 @@ pub fn time_left(frames: u32) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// The status line of one robot (FR-18).
+/// Whether an obstacle is drawn as a hill instead of a rock (FR-12).
 ///
-/// `id` is the robot's ID (1 is the player), `path` the Lua file path as
-/// given on the command line (only its last component is shown) and `hp` the
-/// robot's HP, or `None` when it is destroyed. Returns
-/// `#<id> <file name> HP <hp>` or `#<id> <file name> destroyed`, with
-/// ` (you)` appended for the player.
-pub fn robot_line(id: u32, path: &str, hp: Option<i32>) -> String {
-    let name = Path::new(path)
-        .file_name()
-        .map_or(path.into(), |name| name.to_string_lossy());
-    let state = hp.map_or("destroyed".to_string(), |hp| format!("HP {hp}"));
+/// `width` and `height` are the obstacle's extents in field units. Returns
+/// `true` (hill) when both are at least 96, `false` (rock) otherwise.
+pub fn is_hill(width: f64, height: f64) -> bool {
+    width >= 96.0 && height >= 96.0
+}
+
+/// Color of the `HP` bar of a status card (FR-33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HpColor {
+    /// HP above 50.
+    Green,
+    /// HP from 26 to 50.
+    Yellow,
+    /// HP up to 25.
+    Red,
+}
+
+/// The color of the `HP` bar for a robot with `hp` hit points (FR-33).
+pub fn hp_color(hp: i32) -> HpColor {
+    match hp {
+        51.. => HpColor::Green,
+        26..=50 => HpColor::Yellow,
+        _ => HpColor::Red,
+    }
+}
+
+/// What one bar row of a status card shows (FR-34, FR-35).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// Filled part of the bar, 0 to 1.
+    pub fraction: f64,
+    /// The value text right of the bar.
+    pub text: String,
+    /// The bar is orange: the weapon is reloading (FR-34) or boost is
+    /// unavailable (FR-35). A reloading weapon's bar has no segments.
+    pub orange: bool,
+}
+
+/// The `MG` or `CN` row of a status card (FR-34).
+///
+/// `kind` is the weapon, `ammo` the shots left in its magazine and `wait`
+/// the frames until it is ready (Battle FR-40). With ammunition left the row
+/// is `ammo / magazine` and `<ammo>/<magazine>`, whatever `wait` is. With no
+/// ammunition the weapon is reloading: the row is `1 − wait / reload`,
+/// `RELOAD <s>s` (`<s>` is `wait / 20` with one decimal) and orange.
+pub fn weapon_row(kind: BulletKind, ammo: u32, wait: u32) -> Row {
+    let orange = ammo == 0;
+    let (fraction, text) = if orange {
+        let left = f64::from(wait) / f64::from(kind.reload());
+        (1.0 - left, format!("RELOAD {:.1}s", f64::from(wait) / 20.0))
+    } else {
+        let magazine = kind.magazine();
+        let fraction = f64::from(ammo) / f64::from(magazine);
+        (fraction, format!("{ammo}/{magazine}"))
+    };
+    Row {
+        fraction,
+        text,
+        orange,
+    }
+}
+
+/// The `BST` row of a status card (FR-35).
+///
+/// `reserve` is the boost reserve (0 to 100) and `unavailable` tells whether
+/// boost is unavailable (Battle FR-24). The row is `reserve / 100` and
+/// `<p>%`, with `<p>` the reserve rounded down; while boost is unavailable
+/// it is orange and the text is `RECHARGE <p>%`.
+pub fn boost_row(reserve: f64, unavailable: bool) -> Row {
+    let percent = format!("{}%", reserve.floor());
+    Row {
+        fraction: reserve / BOOST_MAX,
+        text: if unavailable {
+            format!("RECHARGE {percent}")
+        } else {
+            percent
+        },
+        orange: unavailable,
+    }
+}
+
+/// The title of a robot's status card (FR-32).
+///
+/// `id` is the robot's ID (1 is the player) and `file_name` its Lua file
+/// name. Returns `#<id> <file name>`, with ` (you)` appended for the player.
+pub fn card_title(id: u32, file_name: &str) -> String {
     let you = if id == 1 { " (you)" } else { "" };
-    format!("#{id} {name} {state}{you}")
+    format!("#{id} {file_name}{you}")
 }
 
 /// The banner showing the player's outcome (FR-19).
@@ -153,32 +227,82 @@ mod tests {
     }
 
     #[test]
-    fn fr_18_living_player_line() {
-        assert_eq!(
-            robot_line(1, "bots/hunter.lua", Some(80)),
-            "#1 hunter.lua HP 80 (you)"
-        );
+    fn fr_12_hills_of_ac_17() {
+        assert!(is_hill(96.0, 96.0));
+        assert!(is_hill(160.0, 120.0));
     }
 
     #[test]
-    fn fr_18_destroyed_enemy_line() {
-        assert_eq!(
-            robot_line(2, "bots/patrol.lua", None),
-            "#2 patrol.lua destroyed"
-        );
+    fn fr_12_rocks_of_ac_17() {
+        assert!(!is_hill(95.0, 160.0));
+        assert!(!is_hill(160.0, 95.0));
+        assert!(!is_hill(40.0, 40.0));
     }
 
     #[test]
-    fn fr_18_other_combinations() {
-        assert_eq!(
-            robot_line(1, "bots/hunter.lua", None),
-            "#1 hunter.lua destroyed (you)"
-        );
-        assert_eq!(robot_line(3, "idle.lua", Some(100)), "#3 idle.lua HP 100");
-        assert_eq!(
-            robot_line(8, "/abs/dir/specs/battle/idle.lua", Some(5)),
-            "#8 idle.lua HP 5"
-        );
+    fn fr_33_hp_colors_of_ac_18() {
+        assert_eq!(hp_color(100), HpColor::Green);
+        assert_eq!(hp_color(51), HpColor::Green);
+        assert_eq!(hp_color(50), HpColor::Yellow);
+        assert_eq!(hp_color(26), HpColor::Yellow);
+        assert_eq!(hp_color(25), HpColor::Red);
+        assert_eq!(hp_color(0), HpColor::Red);
+    }
+
+    /// Checks a row against its fraction, text and color.
+    fn assert_row(row: &Row, fraction: f64, text: &str, orange: bool) {
+        assert!((row.fraction - fraction).abs() < 1e-9, "{row:?}");
+        assert_eq!((row.text.as_str(), row.orange), (text, orange));
+    }
+
+    #[test]
+    fn fr_34_weapon_rows_with_ammunition_of_ac_19() {
+        let row = weapon_row(BulletKind::MachineGun, 12, 0);
+        assert_row(&row, 0.6, "12/20", false);
+        assert_row(&weapon_row(BulletKind::Cannon, 5, 0), 1.0, "5/5", false);
+    }
+
+    #[test]
+    fn fr_34_reloading_weapon_rows_of_ac_19() {
+        let row = weapon_row(BulletKind::MachineGun, 0, 64);
+        assert_row(&row, 0.68, "RELOAD 3.2s", true);
+        let row = weapon_row(BulletKind::Cannon, 0, 300);
+        assert_row(&row, 0.0, "RELOAD 15.0s", true);
+    }
+
+    #[test]
+    fn fr_34_fire_interval_wait_is_not_a_reload() {
+        // Ammunition left: the wait between two shots does not change the row.
+        assert_row(&weapon_row(BulletKind::Cannon, 4, 99), 0.8, "4/5", false);
+        let row = weapon_row(BulletKind::MachineGun, 1, 20);
+        assert_row(&row, 0.05, "1/20", false);
+    }
+
+    #[test]
+    fn fr_34_reload_seconds_have_exactly_one_decimal() {
+        let row = weapon_row(BulletKind::MachineGun, 0, 200);
+        assert_row(&row, 0.0, "RELOAD 10.0s", true);
+        let row = weapon_row(BulletKind::Cannon, 0, 1);
+        assert_row(&row, 299.0 / 300.0, "RELOAD 0.1s", true);
+    }
+
+    #[test]
+    fn fr_35_boost_rows_of_ac_20() {
+        assert_row(&boost_row(80.5, false), 0.805, "80%", false);
+        assert_row(&boost_row(40.0, true), 0.4, "RECHARGE 40%", true);
+    }
+
+    #[test]
+    fn fr_35_boost_row_limits_and_rounding_down() {
+        assert_row(&boost_row(100.0, false), 1.0, "100%", false);
+        assert_row(&boost_row(99.5, true), 0.995, "RECHARGE 99%", true);
+        assert_row(&boost_row(0.0, true), 0.0, "RECHARGE 0%", true);
+    }
+
+    #[test]
+    fn fr_32_card_titles_of_ac_21() {
+        assert_eq!(card_title(1, "player.lua"), "#1 player.lua (you)");
+        assert_eq!(card_title(3, "patrol.lua"), "#3 patrol.lua");
     }
 
     #[test]
