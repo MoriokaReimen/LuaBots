@@ -1,6 +1,6 @@
-//! Integration tests for `specs/game-window/requirement.md`: AC-6, AC-16 and
+//! Integration tests for `specs/game-window/requirement.md`: AC-6, AC-16,
 //! the `luabots-sim` half of AC-22 (the template against the fifteen
-//! built-in enemies).
+//! built-in enemies) and AC-46 (each new enemy file runs a match).
 //!
 //! Every `luabots` case ends before a window opens. The other ACs are manual
 //! or covered by the unit tests in `src/hud.rs` and `src/script.rs`.
@@ -62,18 +62,67 @@ fn fr_1_file_arguments_after_a_seed_are_a_usage_error() {
 
 #[test]
 fn ac_22_template_runs_a_match_against_the_fifteen_built_in_enemies() {
-    let enemies = [
+    let args = [
+        "--seed",
+        "1",
+        "bots/template.lua",
+        "bots/hunter.lua",
+        "bots/patrol.lua",
+        "bots/sitting-duck.lua",
+        "bots/ace.lua",
+        "bots/combat.lua",
+        "bots/brawler.lua",
+        "bots/sniper.lua",
+        "bots/rocketeer.lua",
+        "bots/turtle.lua",
+        "bots/skirmisher.lua",
         "bots/hunter.lua",
         "bots/patrol.lua",
         "bots/sitting-duck.lua",
         "bots/ace.lua",
         "bots/combat.lua",
     ];
-    let mut args = vec!["--seed", "1", "bots/template.lua"];
-    for _ in 0..3 {
-        args.extend(enemies);
-    }
-    assert_eq!(args.len(), 18);
     let (_, stderr, code) = run_exe(env!("CARGO_BIN_EXE_luabots-sim"), &args);
     assert_eq!((stderr.as_str(), code), ("", 0));
+}
+
+/// AC-46: the enemy file `bots/<file>` runs a match against the hunter, the
+/// patrol and the sitting duck without an error. The AC does not give stdout.
+fn check_new_enemy_runs_a_match(file: &str) {
+    let path = format!("bots/{file}");
+    let args = [
+        "--seed",
+        "1",
+        &path,
+        "bots/hunter.lua",
+        "bots/patrol.lua",
+        "bots/sitting-duck.lua",
+    ];
+    let (_, stderr, code) = run_exe(env!("CARGO_BIN_EXE_luabots-sim"), &args);
+    assert_eq!((stderr.as_str(), code), ("", 0));
+}
+
+#[test]
+fn ac_46_brawler_runs_a_match_without_error() {
+    check_new_enemy_runs_a_match("brawler.lua");
+}
+
+#[test]
+fn ac_46_sniper_runs_a_match_without_error() {
+    check_new_enemy_runs_a_match("sniper.lua");
+}
+
+#[test]
+fn ac_46_rocketeer_runs_a_match_without_error() {
+    check_new_enemy_runs_a_match("rocketeer.lua");
+}
+
+#[test]
+fn ac_46_turtle_runs_a_match_without_error() {
+    check_new_enemy_runs_a_match("turtle.lua");
+}
+
+#[test]
+fn ac_46_skirmisher_runs_a_match_without_error() {
+    check_new_enemy_runs_a_match("skirmisher.lua");
 }

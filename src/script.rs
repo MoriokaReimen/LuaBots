@@ -467,6 +467,7 @@ pub fn turret_degrees(radians: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::PI;
 
     #[test]
     fn fr_2_file_count_from_2_to_16_is_accepted() {
@@ -524,10 +525,287 @@ mod tests {
             ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
             ("ace.lua", include_str!("../bots/ace.lua")),
             ("combat.lua", include_str!("../bots/combat.lua")),
+            ("brawler.lua", BRAWLER),
+            ("sniper.lua", SNIPER),
+            ("rocketeer.lua", ROCKETEER),
+            ("turtle.lua", TURTLE),
+            ("skirmisher.lua", SKIRMISHER),
         ];
         for (id, (name, source)) in (1..).zip(bots) {
             let loaded = Script::from_source(name, source, 1, id);
             assert_eq!(loaded.err(), None, "{name}");
+        }
+    }
+
+    // Game window FR-53 to FR-58: what the five new enemy files do. Robot 1
+    // is the bot under test; it starts at (960, 720) with angle 0, so +x is
+    // ahead of it and +y (a positive `turn`) is to its right.
+
+    const BRAWLER: &str = include_str!("../bots/brawler.lua");
+    const SNIPER: &str = include_str!("../bots/sniper.lua");
+    const ROCKETEER: &str = include_str!("../bots/rocketeer.lua");
+    const TURTLE: &str = include_str!("../bots/turtle.lua");
+    const SKIRMISHER: &str = include_str!("../bots/skirmisher.lua");
+    /// A robot that does nothing.
+    const IDLE: &str = "function update() return {} end";
+    /// Where robot 1 starts in the tests of the new enemy files.
+    const ME: (f64, f64) = (960.0, 720.0);
+
+    /// The script `source` as robot `id`.
+    fn bot(source: &str, id: u32) -> Script {
+        Script::from_source("bot.lua", source, 1, id).expect("script loads")
+    }
+
+    /// A match without obstacles: robot 1 runs `me` at [`ME`] with angle 0,
+    /// robot 2 runs `enemy` at `ME + offset` with angle π (toward robot 1
+    /// when it is ahead of it).
+    fn duel(me: &str, enemy: &str, offset: (f64, f64)) -> Match {
+        use crate::arena::{Arena, RobotStart};
+        let start = |x, y, angle| RobotStart { x, y, angle };
+        let arena = Arena {
+            obstacles: Vec::new(),
+            robots: vec![
+                start(ME.0, ME.1, 0.0),
+                start(ME.0 + offset.0, ME.1 + offset.1, std::f64::consts::PI),
+            ],
+        };
+        Match::new(vec![bot(me, 1), bot(enemy, 2)], arena)
+    }
+
+    /// What `source` returns in frame 0 as robot 1 with an idle enemy at
+    /// `ME + offset`.
+    fn first_command(source: &str, offset: (f64, f64)) -> Command {
+        let game = duel(IDLE, IDLE, offset);
+        bot(source, 1).update(&game, 0).expect("update runs")
+    }
+
+    /// What `source` returns in each of the first `frames` frames as robot 1
+    /// that stays at [`ME`], with an idle enemy out of view.
+    fn commands_without_enemy(source: &str, frames: usize) -> Vec<Command> {
+        let mut game = duel(IDLE, IDLE, (800.0, 0.0));
+        let script = bot(source, 1);
+        (0..frames)
+            .map(|_| {
+                let command = script.update(&game, 0).expect("update runs");
+                game.step();
+                command
+            })
+            .collect()
+    }
+
+    /// Distance between robot 1 and robot 2 of `game`.
+    fn distance(game: &Match) -> f64 {
+        let [a, b] = game.robots() else {
+            panic!("two robots");
+        };
+        (a.x - b.x).hypot(a.y - b.y)
+    }
+
+    #[test]
+    fn game_window_fr_53_brawler_drives_at_a_far_enemy_with_boost() {
+        let command = first_command(BRAWLER, (300.0, 0.0));
+        assert!(command.throttle > 0.0, "{command:?}");
+        assert!(command.boost, "{command:?}");
+        assert!(first_command(BRAWLER, (0.0, 300.0)).turn > 0.0);
+        assert!(first_command(BRAWLER, (0.0, -300.0)).turn < 0.0);
+    }
+
+    #[test]
+    fn game_window_fr_53_brawler_fires_no_cannon_and_no_missile() {
+        for offset in [(300.0, 0.0), (100.0, 0.0), (70.0, 0.0)] {
+            let command = first_command(BRAWLER, offset);
+            assert!(!command.cannon && !command.missile, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn game_window_fr_53_brawler_strikes_an_enemy_in_reach_and_in_front() {
+        let command = first_command(BRAWLER, (70.0, 0.0));
+        assert!(command.melee, "{command:?}");
+        // Not farther than 150: no boost.
+        assert!(!command.boost, "{command:?}");
+        // In the reach, but behind.
+        assert!(!first_command(BRAWLER, (-70.0, 0.0)).melee);
+    }
+
+    #[test]
+    fn game_window_fr_53_brawler_shields_against_a_shell_at_its_front() {
+        let shooter = "function update(input) return { cannon = input.frame == 0 } end";
+        let mut game = duel(BRAWLER, shooter, (300.0, 0.0));
+        let mut shielded = false;
+        for _ in 0..30 {
+            assert_eq!(game.step(), Vec::<String>::new());
+            shielded |= game.robots()[0].shield;
+        }
+        assert!(shielded, "the shield was never up");
+        assert_eq!(game.robots()[0].hp, 100);
+    }
+
+    #[test]
+    fn game_window_fr_54_sniper_stands_still_and_fires_only_the_cannon() {
+        let command = first_command(SNIPER, (300.0, 0.0));
+        assert_eq!(command.throttle, 0.0, "{command:?}");
+        assert!(command.cannon, "{command:?}");
+        assert!(!command.machine_gun && !command.missile, "{command:?}");
+    }
+
+    #[test]
+    fn game_window_fr_54_sniper_drives_away_from_a_near_enemy() {
+        // Behind the sniper, 200 away.
+        let command = first_command(SNIPER, (-200.0, 0.0));
+        assert!(command.throttle > 0.0, "{command:?}");
+        // Ahead of it; the enemy's shield keeps it alive.
+        let shielded = "function update() return { shield = true } end";
+        let mut game = duel(SNIPER, shielded, (200.0, 0.0));
+        for _ in 0..100 {
+            assert_eq!(game.step(), Vec::<String>::new());
+        }
+        assert!(distance(&game) > 245.0, "distance {}", distance(&game));
+    }
+
+    #[test]
+    fn game_window_fr_54_sniper_aims_ahead_of_a_moving_enemy() {
+        // The enemy turns from angle π to π/2 and then drives toward +y.
+        let mover = "function update(input)
+            if input.frame < 10 then return { turn = -100 } end
+            return { throttle = 100 }
+        end";
+        let mut game = duel(IDLE, mover, (300.0, 0.0));
+        for _ in 0..12 {
+            game.step();
+        }
+        let [me, enemy] = game.robots() else {
+            panic!("two robots");
+        };
+        // Where a shell from the sniper's center meets the enemy:
+        // |p + v t| = speed × t.
+        let (px, py) = (enemy.x - me.x, enemy.y - me.y);
+        let (vx, vy) = (enemy.vx, enemy.vy);
+        let speed = crate::battle::BulletKind::Cannon.speed();
+        let a = vx * vx + vy * vy - speed * speed;
+        let b = 2.0 * (px * vx + py * vy);
+        let c = px * px + py * py;
+        let t = (-b - (b * b - 4.0 * a * c).sqrt()) / (2.0 * a);
+        let direct = py.atan2(px).to_degrees();
+        let lead = (py + vy * t).atan2(px + vx * t).to_degrees();
+        assert!(
+            lead - direct > 3.0,
+            "test setup: lead {lead}, direct {direct}"
+        );
+        let command = bot(SNIPER, 1).update(&game, 0).expect("update runs");
+        let aim = command.aim.expect("the sniper aims");
+        assert!((aim - lead).abs() < 1.5, "aim {aim}, expected {lead}");
+    }
+
+    #[test]
+    fn game_window_fr_55_rocketeer_fires_missiles_and_no_cannon() {
+        let command = first_command(ROCKETEER, (250.0, 0.0));
+        assert!(command.missile, "{command:?}");
+        assert!(!command.cannon, "{command:?}");
+    }
+
+    #[test]
+    fn game_window_fr_55_rocketeer_drives_around_the_enemy() {
+        let mut game = duel(ROCKETEER, IDLE, (250.0, 0.0));
+        // Direction from the enemy to the rocketeer.
+        let bearing = |game: &Match| {
+            let [me, enemy] = game.robots() else {
+                panic!("two robots");
+            };
+            (me.y - enemy.y).atan2(me.x - enemy.x)
+        };
+        let (mut swept, mut frames) = (0.0, 0.0);
+        // Until its missiles destroy the enemy, at the latest.
+        while frames < 120.0 && game.result().is_none() {
+            let before = bearing(&game);
+            assert_eq!(game.step(), Vec::<String>::new());
+            swept += crate::battle::normalize_angle(bearing(&game) - before + PI) - PI;
+            frames += 1.0;
+            let distance = distance(&game);
+            assert!((150.0..=350.0).contains(&distance), "distance {distance}");
+        }
+        // Throttle 100 at distance 250 gives 0.02 radians per frame.
+        assert!(swept.abs() > 0.003 * frames, "{swept} in {frames} frames");
+    }
+
+    #[test]
+    fn game_window_fr_56_turtle_turns_to_the_enemy_and_does_not_drive() {
+        let right = first_command(TURTLE, (0.0, 300.0));
+        assert!(right.turn > 0.0, "{right:?}");
+        assert_eq!(right.throttle, 0.0, "{right:?}");
+        let left = first_command(TURTLE, (0.0, -300.0));
+        assert!(left.turn < 0.0, "{left:?}");
+        assert_eq!(left.throttle, 0.0, "{left:?}");
+    }
+
+    #[test]
+    fn game_window_fr_56_turtle_fires_cannon_and_machine_gun_without_a_bullet_in_view() {
+        let command = first_command(TURTLE, (300.0, 0.0));
+        assert!(command.cannon && command.machine_gun, "{command:?}");
+        assert!(!command.shield, "{command:?}");
+        assert_eq!(command.throttle, 0.0, "{command:?}");
+    }
+
+    #[test]
+    fn game_window_fr_56_turtle_keeps_its_shield_up_while_a_bullet_is_in_view() {
+        let gunner = "function update() return { machine_gun = true } end";
+        let mut game = duel(IDLE, gunner, (300.0, 0.0));
+        let turtle = bot(TURTLE, 1);
+        game.step();
+        for _ in 0..5 {
+            let me = &game.robots()[0];
+            let seen = |b: &crate::battle::Bullet| b.owner == 2 && in_view(me, b.x, b.y);
+            assert!(game.bullets().iter().any(seen), "test setup: no bullet");
+            let command = turtle.update(&game, 0).expect("update runs");
+            assert!(command.shield, "frame {}: {command:?}", game.frames());
+            assert_eq!(command.throttle, 0.0, "{command:?}");
+            game.step();
+        }
+    }
+
+    #[test]
+    fn game_window_fr_57_skirmisher_boosts_and_fires_only_the_machine_gun() {
+        let command = first_command(SKIRMISHER, (300.0, 0.0));
+        assert!(command.throttle > 0.0, "{command:?}");
+        assert!(command.boost, "{command:?}");
+        assert!(command.machine_gun, "{command:?}");
+        assert!(!command.cannon && !command.missile, "{command:?}");
+    }
+
+    #[test]
+    fn game_window_fr_57_skirmisher_changes_its_turn_direction_every_second() {
+        // One second is 20 frames.
+        let turns: Vec<f64> = commands_without_enemy(SKIRMISHER, 80)
+            .iter()
+            .map(|command| command.turn)
+            .collect();
+        for frame in 0..60 {
+            let (now, later) = (turns[frame], turns[frame + 20]);
+            assert!(now * later < 0.0, "frame {frame}: {now}, then {later}");
+        }
+    }
+
+    #[test]
+    fn game_window_fr_58_brawler_rocketeer_and_skirmisher_search_on_the_move() {
+        for (name, source) in [
+            ("brawler", BRAWLER),
+            ("rocketeer", ROCKETEER),
+            ("skirmisher", SKIRMISHER),
+        ] {
+            for (frame, command) in commands_without_enemy(source, 40).iter().enumerate() {
+                assert!(command.throttle > 0.0, "{name}, frame {frame}: {command:?}");
+                assert!(command.turn != 0.0, "{name}, frame {frame}: {command:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn game_window_fr_58_turtle_and_sniper_search_on_the_spot() {
+        for (name, source) in [("turtle", TURTLE), ("sniper", SNIPER)] {
+            for (frame, command) in commands_without_enemy(source, 40).iter().enumerate() {
+                assert_eq!(command.throttle, 0.0, "{name}, frame {frame}: {command:?}");
+                assert!(command.turn != 0.0, "{name}, frame {frame}: {command:?}");
+            }
         }
     }
 
