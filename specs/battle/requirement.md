@@ -3,7 +3,7 @@ type: Requirement
 title: Battle
 description: Run one match between 2 to 16 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T23:30:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T23:50:00Z" }
 ---
 
 # Battle
@@ -84,10 +84,13 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-29: A bullet can hit every other living robot.
 
 ### Shield
-- FR-53: The shield of a robot is up in a frame when the output key `shield` of that frame is `true`. There is no timer and no energy: it can be up in every frame. The `shield` value in `input` (of the robot itself and of an enemy) tells whether the shield was up in the previous frame; it is `false` in frame 0.
+- FR-53: The shield of a robot is up in a frame when the output key `shield` of that frame is `true` and the shield is available (FR-71). A request while the shield is not available does nothing: the robot acts as if `shield` were `false`. The `shield` value in `input` (of the robot itself and of an enemy) tells whether the shield was up in the previous frame; it is `false` in frame 0.
 - FR-54: In a frame in which its shield is up, a robot fires no weapon and does not strike, as if `cannon`, `machine_gun`, `missile` and `melee` were `false`.
 - FR-55: In a frame in which its shield is up, a robot does not boost, as if `boost` were `false`; the frame counts as a frame without boost in FR-23.
 - FR-56: A bullet that hits a robot whose shield is up deals no damage when the hit point is on the robot's front: when the angle between the robot's angle (after its turn of that frame) and the direction from the robot's center to the point where the bullet stopped is at most π/3 (60 degrees). The bullet is removed as after any hit. A hit point outside the front deals the full damage.
+- FR-69: A shield has a time reserve, which starts at 100 frames, and a strength, which starts at 40. In every frame in which the shield is up, the time reserve goes down by 1; it never goes below 0. Every hit that the shield stops (FR-56) takes the damage of that bullet from the strength, at the moment of the hit; the strength never goes below 0. A hit is stopped in full while the strength is above 0, also when its damage is more than the strength left; a later hit in the same frame is not stopped once the strength is 0.
+- FR-70: In every frame in which the shield is not up and is not reloading, the time reserve grows by 0.5, up to 100, and the strength grows by 0.2, up to 40.
+- FR-71: When the time reserve or the strength is 0 after frame f, the shield reloads: it is not available in the frames f + 1 to f + 199, and it is available again in frame f + 200, with the time reserve at 100 and the strength at 40. During the reload the two values do not change. At every other time the shield is available.
 
 ### Missile
 - FR-57: The missile is a third weapon. It fires as in FR-25 to FR-27 with the output key `missile` and these numbers: damage 25, speed 240 per second (12 per frame), fire interval 60 frames, magazine 4, reload 400 frames. It does not share timers with the other weapons. A missile is a bullet: FR-28 to FR-32 hold for it.
@@ -130,12 +133,12 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
   | `frame` | index of the current frame (integer) |
   | `field` | `{ width = 1920, height = 1440 }` |
   | `view_radius` | `400` |
-  | `self` | the robot itself: `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `boost_left` (the boost reserve in frames), `cannon`, `machine_gun` and `missile` (each `{ ammo = <shots left>, wait = <frames until ready> }`, where `wait` is 0 when the weapon is ready in this frame), `melee` (`{ wait = <frames until the next strike is ready> }`, FR-63) and `shield` (boolean, FR-53) |
+  | `self` | the robot itself: `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `boost_left` (the boost reserve in frames), `cannon`, `machine_gun` and `missile` (each `{ ammo = <shots left>, wait = <frames until ready> }`, where `wait` is 0 when the weapon is ready in this frame), `melee` (`{ wait = <frames until the next strike is ready> }`, FR-63), `shield` (boolean, FR-53), `shield_time` (the time reserve in frames), `shield_strength` (the strength) and `shield_wait` (frames until the shield is available, 0 when it is available in this frame; FR-69 to FR-71) |
   | `enemies` | array of the other living robots in view, in ascending ID order; each has `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `shield` (boolean, FR-53) |
   | `obstacles` | array of the obstacles in view, in arena order; each has `x`, `y`, `width`, `height` |
   | `bullets` | array of the bullets in view, oldest first, including the robot's own; each has `x`, `y`, `vx`, `vy`, `type` (`"cannon"`, `"machine_gun"` or `"missile"`) and `owner` (ID of the robot that fired it) |
 
-  `id`, `hp`, `ammo`, `wait`, `frame` and `owner` are integers.
+  `id`, `hp`, `ammo`, `wait`, `shield_wait`, `frame` and `owner` are integers.
   `angle` is the robot's angle in radians. `turret` is the turret's angle (FR-50) in degrees, 0 ≤ `turret` < 360, the unit of `aim`.
   `vx` and `vy` of a robot are its position change in the previous frame divided by 0.05 (0 in frame 0). `vx` and `vy` of a bullet are its velocity in units per second.
 - FR-44: An enemy is in view when the distance between the two robot centers is at most 400.
@@ -323,6 +326,12 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-97 (FR-66): Given `face-off.layout`, `missile-once.lua`, `missile-once.lua`, then the `result` line is `result: draw 1 2`, the `robot 1` line is `robot 1: hp=100 x=100.00 y=300.00 angle=0.00` and the `robot 2` line is `robot 2: hp=100 x=500.00 y=300.00 angle=3.14`.
 - AC-98 (FR-67): Given `duel.layout`, `missile-then-mg.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=73 x=500.00 y=300.00 angle=0.00`.
 - AC-99 (FR-65): The blast function gives, for an explosion at (0, 0): damage 10 for robots with their centers at (60, 0), (0, −60) and (0, 0), and no damage for a robot at (60.01, 0) or a destroyed robot at (10, 0) (unit test).
+- AC-100 (FR-69, FR-71): Given `duel.layout`, `shield-time-probe.lua`, `idle.lua`, then stderr is the four lines `robot 1: 100 true 0.0 40.0 199`, `robot 1: 101 false 0.0 40.0 198`, `robot 1: 299 false 100.0 40.0 0` and `robot 1: 300 true 99.0 40.0 0` (the frame, then `shield`, `shield_time`, `shield_strength` and `shield_wait` of the robot itself).
+- AC-101 (FR-53, FR-54): Given `duel.layout`, `shield-then-fire.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=60 x=500.00 y=300.00 angle=0.00` (the cannon fires in frames 100 and 200, while the shield reloads).
+- AC-102 (FR-69, FR-71): Given `face-off.layout`, `shield-breaker.lua`, `shield-always.lua`, then the `robot 2` line is `robot 2: hp=98 x=500.00 y=300.00 angle=3.14` (the shell and the missile are stopped, the strength is 0 after the missile, and the machine gun bullet hits during the reload).
+- AC-103 (FR-70): Given `duel.layout`, `shield-recover-probe.lua`, `idle.lua`, then stderr is the two lines `robot 1: 50.0` and `robot 1: 70.0` (the time reserve in frame 50 and in frame 90).
+- AC-104 (FR-69, FR-70): Given `face-off.layout`, `cannon-once.lua`, `shield-strength-probe.lua`, then stderr is the two lines `robot 2: 20.0` and `robot 2: 30.0` (the strength in frame 20 and in frame 70) and the `robot 2` line is `robot 2: hp=100 x=500.00 y=300.00 angle=3.14`.
+- AC-105 (FR-40): Given `duel.layout`, `shield-self-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: 100.0 40.0 0`.
 
 ## Out of Scope
 - A window or any graphics (see [Game window](../game-window/requirement.md)).
@@ -332,7 +341,7 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - Damage from collisions, and destructible obstacles.
 - Reloading a magazine before it is empty.
 - Choosing a missile's target, and blast damage around a missile that hits a robot.
-- A limit on how long a shield stays up.
+- Reloading a shield before its time reserve or its strength is used up.
 - Moving backward.
 - Limiting real time: the limits count Lua instructions and memory, so a script can still stall a match with slow library calls, such as a pathological `string.find` pattern or huge `string.rep` results in a loop.
 - Line of sight: obstacles do not hide anything that is in view.
