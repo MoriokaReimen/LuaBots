@@ -13,7 +13,7 @@ your robot (blue) against the three sample bots in `bots/` (red).
 Press Escape in a match to go back to the editor; press Escape there to quit.
 The same `--seed` gives the same arena.
 
-To run a match between any 2 to 8 Lua files without a window:
+To run a match between any 2 to 16 Lua files without a window:
 
 ```sh
 cargo run --release --bin luabots-sim -- bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua

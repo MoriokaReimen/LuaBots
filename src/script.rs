@@ -376,12 +376,12 @@ fn bullet_table(lua: &Lua, bullet: &Bullet) -> mlua::Result<Value> {
 /// Checks the number of Lua files given on the command line.
 ///
 /// `count` is the number of files. Returns the message (without the
-/// `error: ` prefix) of the usage error when it is not 2 to 8.
+/// `error: ` prefix) of the usage error when it is not 2 to 16.
 pub fn check_file_count(count: usize) -> Result<(), String> {
-    if (2..=8).contains(&count) {
+    if (2..=16).contains(&count) {
         Ok(())
     } else {
-        Err(format!("expected 2 to 8 Lua files, got {count}"))
+        Err(format!("expected 2 to 16 Lua files, got {count}"))
     }
 }
 
@@ -450,6 +450,23 @@ pub fn turret_degrees(radians: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fr_2_file_count_from_2_to_16_is_accepted() {
+        for count in 2..=16 {
+            assert_eq!(check_file_count(count), Ok(()), "count {count}");
+        }
+    }
+
+    #[test]
+    fn fr_2_file_count_outside_2_to_16_is_rejected() {
+        for count in [0, 1, 17] {
+            assert_eq!(
+                check_file_count(count),
+                Err(format!("expected 2 to 16 Lua files, got {count}")),
+            );
+        }
+    }
 
     #[test]
     fn fr_36_first_line_of_empty_message() {
