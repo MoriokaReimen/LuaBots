@@ -505,6 +505,8 @@ mod tests {
             ("hunter.lua", include_str!("../bots/hunter.lua")),
             ("patrol.lua", include_str!("../bots/patrol.lua")),
             ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
+            ("ace.lua", include_str!("../bots/ace.lua")),
+            ("combat.lua", include_str!("../bots/combat.lua")),
         ];
         for (id, (name, source)) in (1..).zip(bots) {
             let loaded = Script::from_source(name, source, 1, id);

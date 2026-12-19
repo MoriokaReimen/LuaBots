@@ -124,6 +124,17 @@ pub fn card_title(id: u32, file_name: &str) -> String {
     format!("#{id} {file_name}{you}")
 }
 
+/// The top-left corner of the status card of robot `id` (1 to 16), in field
+/// units from the side panel's top-left corner (FR-30): two columns of
+/// eight, robots 1 to 8 left and 9 to 16 right, each from top to bottom.
+pub fn card_position(id: u32) -> (f64, f64) {
+    let slot = id.saturating_sub(1);
+    (
+        8.0 + 256.0 * f64::from(slot / 8),
+        54.0 + 168.0 * f64::from(slot % 8),
+    )
+}
+
 /// The banner showing the player's outcome (FR-19).
 ///
 /// `result` is the text of `Match::result()` (`win <id>`, `draw <ids>`,
@@ -623,6 +634,29 @@ mod tests {
     fn fr_32_card_titles_of_ac_21() {
         assert_eq!(card_title(1, "player.lua"), "#1 player.lua (you)");
         assert_eq!(card_title(3, "patrol.lua"), "#3 patrol.lua");
+    }
+
+    #[test]
+    fn ac_37_card_positions_of_the_left_column() {
+        assert_eq!(card_position(1), (8.0, 54.0));
+        assert_eq!(card_position(2), (8.0, 222.0));
+        assert_eq!(card_position(8), (8.0, 1230.0));
+    }
+
+    #[test]
+    fn ac_37_card_positions_of_the_right_column() {
+        assert_eq!(card_position(9), (264.0, 54.0));
+        assert_eq!(card_position(16), (264.0, 1230.0));
+    }
+
+    #[test]
+    fn fr_30_every_card_is_inside_the_side_panel_and_the_window() {
+        // A card is 248 wide and 156 high; the field is 1440 high.
+        for id in 1..=16 {
+            let (x, y) = card_position(id);
+            assert!(x >= 0.0 && x + 248.0 <= PANEL_WIDTH, "robot {id}");
+            assert!(y >= 0.0 && y + 156.0 <= 1440.0, "robot {id}");
+        }
     }
 
     #[test]

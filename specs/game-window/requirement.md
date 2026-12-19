@@ -3,7 +3,7 @@ type: Requirement
 title: Game window
 description: The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T17:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T18:00:00Z" }
 ---
 
 # Game window
@@ -11,7 +11,7 @@ generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T17:00:00Z" }
 ## Summary
 The `luabots` binary is the game the player runs.
 It opens a window with a Welcome Page, then the code editor, and shows each match live at 20 frames per second.
-In a match the player's robot fights three built-in robots.
+In a match the player's robot fights fifteen built-in robots.
 The match itself follows every rule of [Battle](../battle/requirement.md); this feature adds no game rule.
 
 Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit points), ID (identifier).
@@ -25,7 +25,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 - FR-3: (removed)
 - FR-4: Without `--seed`, the seed is chosen from the system clock. `<N>` is an unsigned 64-bit integer.
 - FR-5: Before the window opens, stdout gets the line `seed: <N>`.
-- FR-6: Every match of one run has four robots and uses the arena generated from the seed for four robots as in Battle FR-14 to FR-18, so every match of a run starts the same.
+- FR-6: Every match of one run has sixteen robots and uses the arena generated from the seed for sixteen robots as in Battle FR-14 to FR-18, so every match of a run starts the same.
 - FR-7: A robot's runtime errors and its `print` output are written to stderr as in Battle FR-36 and FR-48.
 
 ### Window
@@ -67,10 +67,10 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 - FR-26: Clicking `Start Game`, or pressing Enter on the Welcome Page, opens the Code editor.
 - FR-27: Pressing Escape during a match, running or ended, opens the Code editor. Pressing Escape on the Welcome Page or in the Code editor ends the command. Closing the window ends the command on every screen. The exit code is 0.
 - FR-28: (removed; the Code editor screen is specified in [Code editor](../code-editor/requirement.md))
-- FR-29: A match has the player's robot (ID 1, file name `player.lua`) and three enemies whose Lua code is built into the binary from `bots/`: `hunter.lua` (ID 2), `patrol.lua` (ID 3) and `sitting-duck.lua` (ID 4). The player's code is the code of the Code editor (Code editor FR-9). The template `bots/template.lua`, also built into the binary, is a robot that loads and runs a match without any error. Every match starts new: new Lua states, frame 0, the arena of FR-6.
+- FR-29: A match has the player's robot (ID 1, file name `player.lua`) and fifteen enemies (IDs 2 to 16) whose Lua code is built into the binary from `bots/`. The enemies use five files in turn: `hunter.lua` (ID 2), `patrol.lua` (ID 3), `sitting-duck.lua` (ID 4), `ace.lua` (ID 5) and `combat.lua` (ID 6), then the same five files in the same order for IDs 7 to 11 and again for IDs 12 to 16. The player's code is the code of the Code editor (Code editor FR-9). The template `bots/template.lua`, also built into the binary, is a robot that loads and runs a match without any error. Every match starts new: new Lua states, frame 0, the arena of FR-6.
 
 ### Status cards
-- FR-30: Each robot has a status card. The cards are in a column in ID order: the first card's top-left corner is at (8, 54) from the side panel's top-left corner, in field units, a card is 504 field units wide and 156 high, and the next card starts 168 below. Cards are drawn with the scale of FR-9.
+- FR-30: Each robot has a status card. The cards are in two columns of eight in ID order: robots 1 to 8 in the left column and robots 9 to 16 in the right column, each column from top to bottom. A card is 248 field units wide and 156 high. The top-left corner of the card of robot `id` is at (8 + 256 × `floor((id − 1) / 8)`, 54 + 168 × `((id − 1) mod 8)`) from the side panel's top-left corner, in field units. Every text and bar of a card is inside the card. Cards are drawn with the scale of FR-9.
 - FR-31: A card is a panel (FR-44) with a cut of 12 field units, filled dark with 60 % opacity. Its left edge has a stripe 6 field units wide, blue for robot 1 and red for every other robot.
 - FR-32: The card of a living robot shows a title and four rows named `HP`, `MG` (machine gun), `CN` (cannon) and `BST` (boost). The title is `#<id> <file name>`; the player's title ends with ` (you)`. Each row has its name, a bar and a value text.
 - FR-33: The `HP` bar is filled to `hp / 100`. It is green when HP is above 50, yellow from 26 to 50 and red up to 25. The value text is `<hp>`.
@@ -134,10 +134,12 @@ Where such an AC names a pure function, a unit test of that function covers it.
 - AC-33 (FR-22): Halving a picture of 2 × 2 pixels with the red, green, blue, opacity values (255, 0, 0, 255), (0, 0, 0, 0), (0, 0, 255, 255) and (0, 0, 0, 0) gives one pixel (128, 0, 128, 128), each value rounded to the nearest integer. Halving a 4 × 2 picture gives a 2 × 1 picture. Halving a picture whose four pixels all have opacity 0 gives (0, 0, 0, 0) (unit test).
 - AC-35 (FR-49): The walk-picture function gives picture 0 for a walked distance of 0, 0 for 5.9, 1 for 6, 7 for 47.9, 0 for 48 and 2 for 60 (unit test).
 - AC-36 (FR-49, manual): During a match, the legs of a moving robot step forward in turn, faster while it boosts, and the legs of a robot that stands still do not move.
-- AC-34 (FR-9, FR-17, FR-30, FR-48, manual): During a match the clock, the four status cards and, at the bottom, the seed line are in a dark panel left of the field, also when the game was started without `--seed`, and no part of them covers the field; a robot at the field's left edge is fully visible.
-- AC-22 (FR-29): When `luabots-sim --seed 1 bots/template.lua bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua` (paths from the repository root), then the exit code is 0 and stderr is empty. The built-in code of the template and of the three enemies loads without error (unit test).
+- AC-34 (FR-9, FR-17, FR-30, FR-48, manual): During a match the clock, the sixteen status cards and, at the bottom, the seed line are in a dark panel left of the field, also when the game was started without `--seed`, and no part of them covers the field; a robot at the field's left edge is fully visible.
+- AC-22 (FR-29): When `luabots-sim --seed 1 bots/template.lua` is run with `bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua bots/ace.lua bots/combat.lua` after it three times (16 files, paths from the repository root), then the exit code is 0 and stderr is empty. The built-in code of the template and of the five enemy files loads without error (unit test).
 - AC-23 (FR-24, FR-25, FR-26, FR-27, manual): The game starts with the Welcome Page; `Start Game` opens the Code editor screen; `Play` starts a match; Escape in the match opens the Code editor again; a second `Play` starts a new match from frame 0.
-- AC-24 (FR-21, FR-30, FR-31, FR-32, FR-36, FR-37, manual): During a match, four status cards are in the side panel and their bars change with shots, reloads and boost use; a destroyed robot's card is dim and says `DESTROYED`; every living robot has a view circle in its color.
+- AC-24 (FR-21, FR-30, FR-31, FR-32, FR-36, FR-37, manual): During a match, sixteen status cards are in the side panel in two columns of eight, every text of a card is inside its card, and their bars change with shots, reloads and boost use; a destroyed robot's card is dim and says `DESTROYED`; every living robot has a view circle in its color.
+- AC-37 (FR-30): The card-position function gives (8, 54) for robot 1, (8, 222) for robot 2, (8, 1230) for robot 8, (264, 54) for robot 9 and (264, 1230) for robot 16 (unit test).
+- AC-38 (FR-29): The built-in robots are 16. Their file names in ID order are `player.lua`, then `hunter.lua`, `patrol.lua`, `sitting-duck.lua`, `ace.lua`, `combat.lua` three times (unit test).
 
 ## Out of Scope
 - Any change to the match rules of Battle.
