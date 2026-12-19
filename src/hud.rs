@@ -7,14 +7,17 @@ use crate::battle::{BOOST_MAX, BulletKind, MAX_FRAMES};
 /// Scale and position of the field in a window (FR-9).
 ///
 /// `window_width` and `window_height` are the window size in pixels. Returns
-/// `(scale, offset_x, offset_y)`: the one scale factor used for both axes
-/// (the largest at which the whole 1920 × 1440 field fits) and the top-left
-/// corner of the field that centers it in the window.
+/// `(scale, field_x, field_y)`: the one scale factor used for both axes (the
+/// largest at which the side panel and the field, together 2440 × 1440 field
+/// units, fit) and the window point of the field's top-left corner when
+/// panel and field are centered in the window together. The panel's
+/// top-left corner is `PANEL_WIDTH * scale` pixels left of that point.
 pub fn fit(window_width: f64, window_height: f64) -> (f64, f64, f64) {
-    let scale = (window_width / FIELD_WIDTH).min(window_height / FIELD_HEIGHT);
+    let width = PANEL_WIDTH + FIELD_WIDTH;
+    let scale = (window_width / width).min(window_height / FIELD_HEIGHT);
     (
         scale,
-        (window_width - FIELD_WIDTH * scale) / 2.0,
+        (window_width - width * scale) / 2.0 + PANEL_WIDTH * scale,
         (window_height - FIELD_HEIGHT * scale) / 2.0,
     )
 }
@@ -233,6 +236,63 @@ pub fn panel_outline(x: f64, y: f64, width: f64, height: f64, cut: f64) -> [(f64
     ]
 }
 
+/// Width of the Match screen's side panel left of the field, in field units
+/// (FR-9).
+pub const PANEL_WIDTH: f64 = 520.0;
+
+/// The picture level a sprite is drawn from (FR-22).
+///
+/// `picture_width` is the width of the PNG file (level 0) in pixels and
+/// `screen_width` the width of the sprite on screen in pixels. Level `n` is
+/// `picture_width / 2^n` pixels wide. Returns the highest level, 0 to 3,
+/// whose picture is still at least as wide as the sprite on screen, and 0
+/// when no level is.
+pub fn picture_level(picture_width: f64, screen_width: f64) -> usize {
+    (1..=3)
+        .rev()
+        .find(|&level| picture_width / f64::from(1u32 << level) >= screen_width)
+        .unwrap_or(0)
+}
+
+/// The next smaller level of a picture (FR-22).
+///
+/// `rgba` holds the `width` × `height` pixels row by row, four bytes (red,
+/// green, blue, opacity) per pixel. Returns the `width / 2` × `height / 2`
+/// pixels of the next level in the same form. One pixel is the average of
+/// the 2 × 2 pixels it covers: the colours weighted by opacity, the opacity
+/// as the plain average, each rounded to the nearest integer. Four pixels of
+/// opacity 0 give `(0, 0, 0, 0)`.
+pub fn halve(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
+    let mut half = Vec::with_capacity(width / 2 * (height / 2) * 4);
+    for y in 0..height / 2 {
+        for x in 0..width / 2 {
+            let at = |dx: usize, dy: usize| (y * 2 + dy) * width * 4 + (x * 2 + dx) * 4;
+            let pixels = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)].map(|i| &rgba[i..i + 4]);
+            half.extend(average(pixels));
+        }
+    }
+    half
+}
+
+/// The average of four RGBA `pixels` as in [`halve`].
+fn average(pixels: [&[u8]; 4]) -> [u8; 4] {
+    let opacity: u32 = pixels.iter().map(|p| u32::from(p[3])).sum();
+    // Rounded division; `opacity.max(1)` keeps four clear pixels at 0.
+    let channel = |c: usize| {
+        let sum: u32 = pixels
+            .iter()
+            .map(|p| u32::from(p[c]) * u32::from(p[3]))
+            .sum();
+        ((sum + opacity / 2) / opacity.max(1)) as u8
+    };
+    [
+        channel(0),
+        channel(1),
+        channel(2),
+        ((opacity + 2) / 4) as u8,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,18 +368,88 @@ mod tests {
     }
 
     #[test]
-    fn fr_9_native_size_is_unscaled() {
-        assert_eq!(fit(1920.0, 1440.0), (1.0, 0.0, 0.0));
+    fn fr_9_panel_is_520_field_units_wide() {
+        assert_eq!(PANEL_WIDTH, 520.0);
     }
 
     #[test]
-    fn fr_9_width_limited_window_centers_vertically() {
-        assert_eq!(fit(960.0, 900.0), (0.5, 0.0, 90.0));
+    fn ac_8_native_size_is_unscaled_with_the_field_right_of_the_panel() {
+        assert_eq!(fit(2440.0, 1440.0), (1.0, 520.0, 0.0));
     }
 
     #[test]
-    fn fr_9_height_limited_window_centers_horizontally() {
-        assert_eq!(fit(4500.0, 2880.0), (2.0, 330.0, 0.0));
+    fn ac_8_width_limited_window_centers_vertically() {
+        assert_eq!(fit(1220.0, 900.0), (0.5, 260.0, 90.0));
+    }
+
+    #[test]
+    fn ac_8_height_limited_window_centers_horizontally() {
+        assert_eq!(fit(5380.0, 2880.0), (2.0, 1290.0, 0.0));
+    }
+
+    #[test]
+    fn ac_32_sprite_wider_than_its_picture_uses_level_0() {
+        assert_eq!(picture_level(256.0, 300.0), 0);
+    }
+
+    #[test]
+    fn ac_32_sprite_wider_than_level_1_uses_level_0() {
+        assert_eq!(picture_level(256.0, 200.0), 0);
+    }
+
+    #[test]
+    fn ac_32_sprite_as_wide_as_level_1_uses_level_1() {
+        assert_eq!(picture_level(256.0, 128.0), 1);
+    }
+
+    #[test]
+    fn ac_32_sprite_between_level_3_and_level_2_uses_level_2() {
+        assert_eq!(picture_level(256.0, 48.0), 2);
+    }
+
+    #[test]
+    fn ac_32_sprite_as_wide_as_level_3_uses_level_3() {
+        assert_eq!(picture_level(256.0, 32.0), 3);
+    }
+
+    #[test]
+    fn ac_32_sprite_narrower_than_level_3_uses_level_3() {
+        assert_eq!(picture_level(256.0, 10.0), 3);
+    }
+
+    #[test]
+    fn ac_33_halving_weights_colours_by_opacity() {
+        let picture = [255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0];
+        assert_eq!(halve(2, 2, &picture), [128, 0, 128, 128]);
+    }
+
+    #[test]
+    fn ac_33_halving_a_4_by_2_picture_gives_2_by_1() {
+        // Row 1: two red pixels, two blue pixels; row 2 the same.
+        let row = [
+            255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255,
+        ];
+        let picture = [row, row].concat();
+        assert_eq!(halve(4, 2, &picture), [255, 0, 0, 255, 0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn ac_33_halving_fully_transparent_pixels_gives_a_transparent_pixel() {
+        let picture = [9, 8, 7, 0, 6, 5, 4, 0, 3, 2, 1, 0, 255, 255, 255, 0];
+        assert_eq!(halve(2, 2, &picture), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn fr_22_halving_opaque_pixels_gives_the_plain_average() {
+        let picture = [
+            10, 20, 30, 255, 30, 40, 50, 255, 50, 60, 70, 255, 70, 80, 90, 255,
+        ];
+        assert_eq!(halve(2, 2, &picture), [40, 50, 60, 255]);
+    }
+
+    #[test]
+    fn fr_22_halving_an_empty_picture_gives_an_empty_picture() {
+        assert_eq!(halve(0, 0, &[]), Vec::<u8>::new());
     }
 
     #[test]
