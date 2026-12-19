@@ -26,8 +26,8 @@ use crate::edit_area::EditArea;
 const TEXT_SIZE: f64 = 36.0;
 /// Height of the seed line, in field units (FR-17).
 const SEED_SIZE: f64 = 20.0;
-/// Text size of the banner.
-const BANNER_SIZE: u16 = 96;
+/// Text size of the banner, in field units.
+const BANNER_SIZE: f64 = 96.0;
 
 /// File name and built-in Lua code of each robot in ID order (FR-29). The
 /// first entry is the player's template; a match uses the editor's code
@@ -296,6 +296,9 @@ struct Playing {
     /// The distance each robot has walked in this match, in the order of
     /// the match's robots (FR-49).
     walked: Vec<f64>,
+    /// Real time since the banner of FR-19 first appeared in this match, in
+    /// seconds (FR-65).
+    banner_seconds: f64,
 }
 
 impl Playing {
@@ -319,6 +322,7 @@ impl Playing {
             impacts: Vec::new(),
             strikes: Vec::new(),
             walked: vec![0.0; BOTS.len()],
+            banner_seconds: 0.0,
         })
     }
 
@@ -515,7 +519,8 @@ fn build_status(result: Result<(), String>) -> String {
 }
 
 /// Advances and draws the match `playing` (FR-10, FR-11, FR-21) and returns
-/// the next screen: the Code editor once Escape is pressed (FR-27).
+/// the next screen: the Code editor once Escape is pressed (FR-27) or the
+/// question below the banner is answered or has run out (FR-66, FR-67).
 fn play(mut playing: Box<Playing>, seed: u64, sprites: &Sprites) -> Option<Screen> {
     if is_key_pressed(KeyCode::Escape) {
         return Some(Screen::Editor);
@@ -530,7 +535,36 @@ fn play(mut playing: Box<Playing>, seed: u64, sprites: &Sprites) -> Option<Scree
     cards::draw(game, &BOTS.map(|(name, _)| name), &view);
     draw_texts(game, seed, &view);
     draw_units(&playing, sprites, &view);
+    if banner(&playing.game).is_some() && back_to_editor(&mut playing, &view) {
+        return Some(Screen::Editor);
+    }
     Some(Screen::Match(playing))
+}
+
+/// The banner of the match `game` (FR-19), `None` when none is shown.
+fn banner(game: &Match) -> Option<&'static str> {
+    let player_alive = game.robots().first().is_some_and(Robot::is_alive);
+    hud::banner(game.result(), player_alive)
+}
+
+/// Draws the question and the button below the banner (FR-65) and counts
+/// the real time of this frame. Returns whether the Code editor opens now:
+/// the button was clicked, Enter was pressed (FR-66) or the 30 seconds are
+/// over (FR-67).
+fn back_to_editor(playing: &mut Playing, view: &View) -> bool {
+    let Some(left) = hud::countdown(playing.banner_seconds) else {
+        return true;
+    };
+    playing.banner_seconds += f64::from(get_frame_time());
+    let (x, y) = view.point(FIELD_WIDTH / 2.0, FIELD_HEIGHT / 2.0);
+    centered_text("Back to Code Edit?", x, y + view.len(120.0), view.len(48.0));
+    let ok = button(
+        &format!("OK ({left})"),
+        x,
+        y + view.len(230.0),
+        view.len(42.0),
+    );
+    ok || is_key_pressed(KeyCode::Enter)
 }
 
 /// Draws a button (FR-45) with `label` in a text of size `size`, centered on
@@ -836,12 +870,12 @@ fn draw_texts(game: &Match, seed: u64, view: &View) {
     shadowed_text(&clock, x, y, view.len(TEXT_SIZE), WHITE);
     let (x, y) = view.point(8.0 - hud::PANEL_WIDTH, FIELD_HEIGHT - 12.0);
     shadowed_text(&format!("seed {seed}"), x, y, view.len(SEED_SIZE), WHITE);
-    let player_alive = game.robots().first().is_some_and(Robot::is_alive);
-    if let Some(banner) = hud::banner(game.result(), player_alive) {
-        let size = text_size(banner, f32::from(BANNER_SIZE));
+    if let Some(banner) = banner(game) {
+        let text = view.len(BANNER_SIZE);
+        let size = text_size(banner, text);
         let (x, y) = view.point(FIELD_WIDTH / 2.0, FIELD_HEIGHT / 2.0);
         let (x, y) = (x - size.width / 2.0, y + size.height / 2.0);
-        shadowed_text(banner, x, y, f32::from(BANNER_SIZE), WHITE);
+        shadowed_text(banner, x, y, text, WHITE);
     }
 }
 

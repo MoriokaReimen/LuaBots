@@ -3,7 +3,7 @@ type: Requirement
 title: Game window
 description: The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T23:59:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T23:59:30Z" }
 ---
 
 # Game window
@@ -32,7 +32,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 - FR-8: The window has the title `LuaBots`, starts at 2440 × 1440 and can be resized.
 - FR-9: The Match screen has a side panel to the left of the field, 520 field units wide and as high as the field. Panel and field together are 2440 × 1440 field units. They are drawn with one scale factor for both axes, the largest at which both fit in the window: `min(window width / 2440, window height / 1440)`, and are centered in the window together. The field's left edge is the panel's right edge.
 - FR-10: The match advances one frame for every 0.05 seconds of real time, whatever the drawing rate is.
-- FR-11: When the match has ended, the final state stays on screen until the player leaves the match (FR-27).
+- FR-11: When the match has ended, the final state stays on screen until the Code editor opens (FR-27, FR-66, FR-67).
 
 ### Drawing
 - FR-12: The field is covered with the floor sprite `floor.png` (the worn concrete of a battlefield), repeated every 64 field units. Each obstacle is covered with `hill.png` (a concrete bunker block) when its width and its height are both at least 96, and with `rock.png` (a steel armour plate) otherwise. The sprite is repeated every 32 field units from the obstacle's top-left corner and cut at its right and bottom edges, with a dark outline.
@@ -45,7 +45,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 ### Texts
 - FR-17: The top-left corner of the side panel shows the time left as `<m>:<ss>`, in a text 36 field units high. The bottom-left corner of the side panel shows `seed <N>` in a text 20 field units high, so that the longest seed (20 digits) stays inside the panel. The time left is `ceil((3600 − frames simulated) / 20)` seconds, so it starts at `3:00` and ends at `0:00`.
 - FR-18: (removed; replaced by the status cards of FR-30 to FR-36)
-- FR-19: A banner in the middle of the field shows the player's outcome:
+- FR-19: A banner in the middle of the field, in a text 96 field units high, shows the player's outcome:
 
   | Situation | Banner |
   |---|---|
@@ -56,10 +56,13 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
   | Match ended with a draw that includes robot 1 | `DRAW` |
   | Match ended with a draw that does not include robot 1 | `GAME OVER` |
   | Match ended with no survivors | `GAME OVER` |
-- FR-21: The layers are drawn in this order, bottom to top: floor, obstacles, view circles (FR-37), the side panel with its cards and the text of FR-17, the banner of FR-19, health packs (FR-63), boost flames (FR-41), robots, shields (FR-50), muzzle flashes (FR-39), strikes (FR-51), explosions, bullets, impacts (FR-40). So the banner hides no robot, effect or bullet. The cards and the text of FR-17 are in the side panel and never cover the field.
+- FR-21: The layers are drawn in this order, bottom to top: floor, obstacles, view circles (FR-37), the side panel with its cards and the text of FR-17, the banner of FR-19, health packs (FR-63), boost flames (FR-41), robots, shields (FR-50), muzzle flashes (FR-39), strikes (FR-51), explosions, bullets, impacts (FR-40), the question and the button of FR-65. So the banner hides no robot, effect or bullet. The cards and the text of FR-17 are in the side panel and never cover the field.
 - FR-22: Sprites are PNG files in `assets/`. They are built into the binary, so the game runs from any directory. They are scaled with smoothing (a linear filter), so no single pixels are visible. For that, each picture is also kept in three smaller levels made when the game starts: level 1 has half the width and height of the file (level 0), level 2 a quarter and level 3 an eighth. One pixel of a level is the average of the 2 × 2 pixels of the level before, where a pixel counts with the weight of its opacity; its opacity is the plain average. A sprite is drawn from the highest level whose picture is still at least as wide, in pixels, as the sprite is on screen, and from level 0 when no level is.
 - FR-23: Each text is drawn with a dark shadow, one pixel down and right, so that it can be read on the floor.
-- FR-20: After the player's robot is destroyed, the match keeps running and stays on screen until it ends.
+- FR-20: After the player's robot is destroyed, the match keeps running and stays on screen until the Code editor opens (FR-27, FR-66, FR-67).
+- FR-65: While a banner of FR-19 is shown, the question `Back to Code Edit?` and a button `OK (<n>)` are shown below it, both centered horizontally in the field: the question in a text 48 field units high with its center 120 field units below the middle of the field, the button (FR-45) with a text 42 field units high and its center 230 field units below the middle of the field. They are drawn above every layer of FR-21. `<n>` is the number of seconds left: `30 − floor(t)`, where `t` is the time in seconds since the banner first appeared in this match. The time runs on whether the match is still running or has ended.
+- FR-66: Clicking the button `OK (<n>)`, or pressing Enter while it is shown, opens the Code editor at once.
+- FR-67: When `t` reaches 30, the Code editor opens. The Code editor then is as after Escape (FR-27).
 
 ### Screens
 - FR-24: The window shows one of three screens: the Welcome Page, the Code editor or the Match. It starts with the Welcome Page.
@@ -158,6 +161,8 @@ Where such an AC names a pure function, a unit test of that function covers it.
 - AC-54 (FR-62): The shield-row function gives fraction 1 and `100%` for a time reserve of 100 and a strength of 40; fraction 0.5 and `50%` for 50 and 40; fraction 0.25 and `25%` for 80 and 10; fraction 0.995 and `99%` for 99.5 and 40; none of these is orange. For a shield that reloads with wait 150 it gives fraction 0.25, `RELOAD 7.5s` and orange (unit test).
 - AC-55 (FR-64): For each of `hunter.lua`, `patrol.lua`, `ace.lua`, `combat.lua`, `brawler.lua`, `sniper.lua`, `rocketeer.lua` and `skirmisher.lua` as robot 1 at (960, 720) with angle 0 and 50 HP, an idle enemy at (100, 100) and a health pack that lies at (960, 520) from the first frame on: robot 1 has 80 HP after at most 150 frames (unit test).
 - AC-56 (FR-21, FR-63, FR-64, manual): During a match, a white box with a green cross appears on the field every 10 seconds, at most three at a time; robots drive over it and bullets fly over it; when a robot touches it, the box disappears and the `HP` bar of that robot's card grows; damaged enemies are seen to turn toward a box near them and drive to it.
+- AC-57 (FR-65, FR-67): The countdown function gives 30 for `t` = 0 and 0.99, 29 for 1, 1 for 29.99, and nothing (the Code editor opens) for 30 and 31.5 (unit test).
+- AC-58 (FR-20, FR-65, FR-66, FR-67, manual): When the player's robot is destroyed, `Back to Code Edit?` and a button `OK (30)` appear below `GAME OVER` while the other robots keep fighting, and the number counts down once per second; clicking the button opens the Code editor at once, and so does Enter; without any input the Code editor opens when the count has run out. The same happens below `YOU WIN` and `DRAW` after a match that the player's robot survives. A new match after that starts without the question until its own banner appears.
 - AC-27 (FR-41): The flame-center function gives (64, 300) for a robot at (100, 300) with angle 0 and (100, 264) with angle π/2 (unit test, to 6 decimals).
 - AC-28 (FR-38): In a match with robot 1 at (100, 300) and robot 2 at (500, 300), both with angle 0 and no obstacles, where robot 1 fires its cannon only in frame 0 and robot 2 always returns throttle 0 and `boost = true`: after frame 0 the engine reports exactly one shot (robot 1, cannon) and no impact; after frame 1 no shot and no impact; after frame 18 exactly one impact, of the cannon, at (476, 300) to 6 decimals. Robot 2 never counts as moving with boost, because it does not move. With robot 1 returning throttle 100 and `boost = true`, the engine reports robot 1 as moving with boost after frame 0 (unit test).
 - AC-29 (FR-13, FR-21, FR-39, FR-40, FR-41, FR-42, manual): During a match, the hunter's turret turns toward its target while its hull points elsewhere; every shot shows a flash at the end of the barrel, large for the cannon and small for the machine gun; a cannon shell that hits a robot or an obstacle shows a short blast with a ring and smoke there, and a machine gun round shows sparks and dust; a boosting robot has a flickering flame behind it.
