@@ -189,6 +189,17 @@ fn survivor_banner(result: &str) -> &'static str {
     }
 }
 
+/// The seconds left on the button `OK (<n>)` below the banner (FR-65, FR-67).
+///
+/// `t` is the time in seconds since the banner of FR-19 first appeared in
+/// this match (0 or more). Returns `30 − floor(t)` while `t` is below 30, a
+/// number from 30 down to 1, or `None` once `t` has reached 30, which is
+/// when the Code editor opens.
+pub fn countdown(t: f64) -> Option<u32> {
+    // `t` is below 30 here, so the cast neither truncates nor wraps.
+    (t < 30.0).then(|| 30 - t.floor().max(0.0) as u32)
+}
+
 /// The radius of a destroyed robot's explosion (FR-16).
 ///
 /// `frames` is the number of frames simulated so far and `destroyed_at` the
@@ -855,6 +866,44 @@ mod tests {
     #[test]
     fn fr_19_no_survivors_is_game_over() {
         assert_eq!(banner(Some("no survivors"), false), Some("GAME OVER"));
+    }
+
+    #[test]
+    fn ac_57_fr_65_countdown_starts_at_30() {
+        assert_eq!(countdown(0.0), Some(30));
+        assert_eq!(countdown(0.99), Some(30));
+    }
+
+    #[test]
+    fn ac_57_fr_65_countdown_is_29_after_one_second() {
+        assert_eq!(countdown(1.0), Some(29));
+    }
+
+    #[test]
+    fn ac_57_fr_65_countdown_is_1_just_before_the_end() {
+        assert_eq!(countdown(29.99), Some(1));
+    }
+
+    #[test]
+    fn ac_57_fr_67_countdown_is_none_from_30_seconds_on() {
+        assert_eq!(countdown(30.0), None);
+        assert_eq!(countdown(31.5), None);
+    }
+
+    #[test]
+    fn fr_65_countdown_drops_only_at_whole_seconds() {
+        assert_eq!(countdown(1.999), Some(29));
+        assert_eq!(countdown(2.0), Some(28));
+        assert_eq!(countdown(15.5), Some(15));
+        assert_eq!(countdown(29.0), Some(1));
+    }
+
+    #[test]
+    fn fr_65_fr_67_countdown_never_gives_zero() {
+        // `OK (0)` is never shown: the last value before the editor opens is 1.
+        assert_eq!(countdown(29.999_999), Some(1));
+        assert_eq!(countdown(30.000_001), None);
+        assert_eq!(countdown(1.0e9), None);
     }
 
     #[test]

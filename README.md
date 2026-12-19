@@ -11,6 +11,7 @@ cargo run --release -- [--seed <N>]
 The game opens with a Welcome Page. `Start Game` opens the code editor, and `Play` starts a match:
 your robot (blue) against fifteen robots that run the ten sample bots in `bots/` (red).
 Press Escape in a match to go back to the editor; press Escape there to quit.
+When you win, lose or draw, the game goes back to the editor after 30 seconds, or at once with `OK` or Enter.
 The same `--seed` gives the same arena.
 
 To run a match between any 2 to 16 Lua files without a window:
