@@ -626,7 +626,7 @@ fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
 fn draw_bullets(game: &Match, sprites: &Sprites, view: &View) {
     for bullet in game.bullets() {
         let texture = match bullet.kind {
-            BulletKind::Cannon => &sprites.shell,
+            BulletKind::Cannon | BulletKind::Missile => &sprites.shell,
             BulletKind::MachineGun => &sprites.round,
         };
         let side = hud::effect_size(bullet.kind).0;
@@ -642,7 +642,7 @@ fn draw_impacts(playing: &Playing, sprites: &Sprites, view: &View) {
     for (at, impact) in &playing.impacts {
         if let Some(picture) = hud::impact_picture(frames, *at) {
             let texture = match impact.kind {
-                BulletKind::Cannon => &sprites.blast,
+                BulletKind::Cannon | BulletKind::Missile => &sprites.blast,
                 BulletKind::MachineGun => &sprites.spark,
             };
             let side = hud::effect_size(impact.kind).1;
@@ -655,7 +655,7 @@ fn draw_impacts(playing: &Playing, sprites: &Sprites, view: &View) {
 /// half of it for the machine gun (FR-39).
 fn effect_side(kind: BulletKind, cannon: f64) -> f64 {
     match kind {
-        BulletKind::Cannon => cannon,
+        BulletKind::Cannon | BulletKind::Missile => cannon,
         BulletKind::MachineGun => cannon / 2.0,
     }
 }

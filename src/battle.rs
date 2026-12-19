@@ -19,22 +19,39 @@ pub const VIEW_RADIUS: f64 = 400.0;
 pub const START_HP: i32 = 100;
 /// Largest boost reserve, in frames (FR-23).
 pub const BOOST_MAX: f64 = 100.0;
+/// How far a missile sees its target (FR-58).
+const MISSILE_SIGHT: f64 = 400.0;
+/// Frames a missile flies before it is removed (FR-60).
+const MISSILE_LIFE: u32 = 200;
+/// Largest center distance at which a strike hits (FR-62).
+const STRIKE_REACH: f64 = 80.0;
+/// Damage of a strike (FR-62).
+const STRIKE_DAMAGE: i32 = 30;
+/// Frames from a strike to the next one (FR-63).
+const STRIKE_INTERVAL: u32 = 40;
+/// Tolerance for rounding in the difference of two angles.
+const EPSILON: f64 = 1e-9;
 
-/// The two weapons of a robot, also the kind of a bullet (FR-25).
+/// The weapons of a robot that fire bullets, also the kind of a bullet
+/// (FR-25, FR-57).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BulletKind {
     /// Slow, strong shots.
     Cannon,
     /// Fast, weak shots.
     MachineGun,
+    /// Slow, strong shots that turn toward the nearest enemy (FR-57).
+    Missile,
 }
 
 impl BulletKind {
-    /// The name scripts see in `bullet.type`: `cannon` or `machine_gun`.
+    /// The name scripts see in `bullet.type`: `cannon`, `machine_gun` or
+    /// `missile`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Cannon => "cannon",
             Self::MachineGun => "machine_gun",
+            Self::Missile => "missile",
         }
     }
 
@@ -43,6 +60,7 @@ impl BulletKind {
         match self {
             Self::Cannon => 20,
             Self::MachineGun => 2,
+            Self::Missile => 25,
         }
     }
 
@@ -51,6 +69,7 @@ impl BulletKind {
         match self {
             Self::Cannon => 400.0,
             Self::MachineGun => 600.0,
+            Self::Missile => 240.0,
         }
     }
 
@@ -59,12 +78,13 @@ impl BulletKind {
         match self {
             Self::Cannon => 5,
             Self::MachineGun => 40,
+            Self::Missile => 4,
         }
     }
 
     /// Frames from the shot that empties the magazine until the weapon is
     /// ready again with a full magazine (FR-27): 300 for the cannon, 200 for
-    /// the machine gun.
+    /// the machine gun, 400 for the missile.
     pub fn reload(self) -> u32 {
         self.delay(0)
     }
@@ -77,6 +97,8 @@ impl BulletKind {
             (Self::Cannon, _) => 100,
             (Self::MachineGun, 0) => 200,
             (Self::MachineGun, _) => 5,
+            (Self::Missile, 0) => 400,
+            (Self::Missile, _) => 60,
         }
     }
 }
@@ -122,6 +144,12 @@ pub struct Robot {
     pub cannon: Weapon,
     /// The machine gun.
     pub machine_gun: Weapon,
+    /// The missile launcher (FR-57).
+    pub missile: Weapon,
+    /// First frame in which the robot can strike again (FR-63).
+    pub melee_ready_at: u32,
+    /// Whether the shield was up in the last simulated frame (FR-53).
+    pub shield: bool,
     /// Index of the frame in which the robot was destroyed; `None` while alive.
     pub destroyed_at: Option<u32>,
     /// Boost ran empty and is unavailable until the reserve is full (FR-24).
@@ -142,10 +170,17 @@ impl Robot {
         self.boost_locked
     }
 
+    /// Frames until the next strike is ready, seen from `frame`; 0 when it
+    /// is ready (FR-63).
+    pub fn melee_wait(&self, frame: u32) -> u32 {
+        self.melee_ready_at.saturating_sub(frame)
+    }
+
     fn weapon_mut(&mut self, kind: BulletKind) -> &mut Weapon {
         match kind {
             BulletKind::Cannon => &mut self.cannon,
             BulletKind::MachineGun => &mut self.machine_gun,
+            BulletKind::Missile => &mut self.missile,
         }
     }
 
@@ -181,6 +216,9 @@ pub struct Bullet {
     pub kind: BulletKind,
     /// ID of the robot that fired it.
     pub owner: u32,
+    /// Frames of flight done so far; 0 for a bullet that has not moved yet
+    /// (FR-60).
+    pub age: u32,
 }
 
 /// A shot fired in a frame (game-window FR-38).
@@ -261,6 +299,9 @@ impl Match {
                 boost_left: BOOST_MAX,
                 cannon: full(BulletKind::Cannon),
                 machine_gun: full(BulletKind::MachineGun),
+                missile: full(BulletKind::Missile),
+                melee_ready_at: 0,
+                shield: false,
                 destroyed_at: None,
                 boost_locked: false,
                 error_reported: false,
@@ -329,7 +370,8 @@ impl Match {
             }
         }
         self.fire_weapons(&commands);
-        let damage = self.move_bullets();
+        let mut damage = self.strike(&commands);
+        self.move_bullets(&mut damage);
         self.apply_damage(&damage);
         self.frames += 1;
         self.result = self.decide();
@@ -340,7 +382,11 @@ impl Match {
     fn refill_magazines(&mut self) {
         let frame = self.frames;
         for robot in &mut self.robots {
-            for kind in [BulletKind::Cannon, BulletKind::MachineGun] {
+            for kind in [
+                BulletKind::Cannon,
+                BulletKind::MachineGun,
+                BulletKind::Missile,
+            ] {
                 let weapon = robot.weapon_mut(kind);
                 if weapon.ammo == 0 && frame >= weapon.ready_at {
                     weapon.ammo = kind.magazine();
@@ -350,7 +396,8 @@ impl Match {
     }
 
     /// Step 1: one command per robot (the default for a destroyed or failing
-    /// one) and the FR-36 lines of first failures.
+    /// one) and the FR-36 lines of first failures. The shields go up only
+    /// after every `update` ran, so each input shows the frame before (FR-53).
     fn run_scripts(&mut self) -> (Vec<Command>, Vec<String>) {
         let mut commands = Vec::new();
         let mut errors = Vec::new();
@@ -363,6 +410,9 @@ impl Match {
                 }
             }
             commands.push(command);
+        }
+        for (robot, command) in self.robots.iter_mut().zip(&commands) {
+            robot.shield = command.shield;
         }
         (commands, errors)
     }
@@ -430,6 +480,7 @@ impl Match {
             let wanted = [
                 (BulletKind::Cannon, command.cannon),
                 (BulletKind::MachineGun, command.machine_gun),
+                (BulletKind::Missile, command.missile),
             ];
             for (kind, _) in wanted.into_iter().filter(|&(_, wanted)| wanted) {
                 let weapon = robot.weapon_mut(kind);
@@ -446,6 +497,7 @@ impl Match {
                     vy: robot.turret.sin() * kind.speed(),
                     kind,
                     owner: robot.id,
+                    age: 0,
                 });
                 let robot = robot.id;
                 self.events.shots.push(Shot { robot, kind });
@@ -453,34 +505,80 @@ impl Match {
         }
     }
 
-    /// Step 4: moves every bullet and removes those that hit something or
-    /// left the field. Returns the damage per robot index (FR-30, FR-31).
-    fn move_bullets(&mut self) -> Vec<i32> {
+    /// Step 3, strikes: every robot that asked for a strike and whose strike
+    /// is ready hits the robots in reach (FR-62, FR-63). Returns the damage
+    /// per robot index.
+    fn strike(&mut self, commands: &[Command]) -> Vec<i32> {
+        let frame = self.frames;
         let mut damage = vec![0; self.robots.len()];
+        for (index, command) in commands.iter().enumerate() {
+            if !command.melee || frame < self.robots[index].melee_ready_at {
+                continue;
+            }
+            self.robots[index].melee_ready_at = frame + STRIKE_INTERVAL;
+            let striker = &self.robots[index];
+            for (other, hurt) in self.robots.iter().zip(&mut damage) {
+                if other.id != striker.id && other.is_alive() && strike_hits(striker, other) {
+                    *hurt += STRIKE_DAMAGE;
+                }
+            }
+        }
+        damage
+    }
+
+    /// Step 4: moves every bullet and removes those that hit something, left
+    /// the field or flew too long. Adds the damage per robot index to
+    /// `damage` (FR-30, FR-31, FR-56, FR-60).
+    fn move_bullets(&mut self, damage: &mut [i32]) {
         for mut bullet in std::mem::take(&mut self.bullets) {
+            self.steer_missile(&mut bullet);
             let end = (
                 bullet.x + bullet.vx * FRAME_SECONDS,
                 bullet.y + bullet.vy * FRAME_SECONDS,
             );
-            let hit = self.first_hit(&bullet, end).map(|(t, hit)| {
-                self.events.impacts.push(Impact {
-                    x: bullet.x + (end.0 - bullet.x) * t,
-                    y: bullet.y + (end.1 - bullet.y) * t,
-                    kind: bullet.kind,
-                });
-                hit
-            });
-            match hit {
-                Some(Hit::Robot(index)) => damage[index] += bullet.kind.damage(),
-                Some(Hit::Obstacle) => {}
-                None if in_field(end) => {
-                    (bullet.x, bullet.y) = end;
+            let Some((t, hit)) = self.first_hit(&bullet, end) else {
+                (bullet.x, bullet.y) = end;
+                bullet.age += 1;
+                let spent = bullet.kind == BulletKind::Missile && bullet.age >= MISSILE_LIFE;
+                if in_field(end) && !spent {
                     self.bullets.push(bullet);
                 }
-                None => {}
+                continue;
+            };
+            let (x, y) = (
+                bullet.x + (end.0 - bullet.x) * t,
+                bullet.y + (end.1 - bullet.y) * t,
+            );
+            let kind = bullet.kind;
+            self.events.impacts.push(Impact { x, y, kind });
+            if let Hit::Robot(index) = hit
+                && !self.shield_stops(index, x, y)
+            {
+                damage[index] += kind.damage();
             }
         }
-        damage
+    }
+
+    /// Turns a missile toward its target, if it has one (FR-58, FR-59).
+    fn steer_missile(&self, bullet: &mut Bullet) {
+        if bullet.kind != BulletKind::Missile {
+            return;
+        }
+        let Some(index) = missile_target(bullet.x, bullet.y, bullet.owner, &self.robots) else {
+            return;
+        };
+        let target = &self.robots[index];
+        let wanted = (target.y - bullet.y).atan2(target.x - bullet.x);
+        let direction = turn_missile(bullet.vy.atan2(bullet.vx), wanted);
+        bullet.vx = direction.cos() * bullet.kind.speed();
+        bullet.vy = direction.sin() * bullet.kind.speed();
+    }
+
+    /// Whether the shield of the robot at `index` is up and stops a bullet
+    /// at the hit point (`x`, `y`) (FR-56).
+    fn shield_stops(&self, index: usize, x: f64, y: f64) -> bool {
+        let robot = &self.robots[index];
+        robot.shield && in_front(robot.x, robot.y, robot.angle, x, y)
     }
 
     /// The first thing on the segment from `bullet` to `end`, with the
@@ -570,9 +668,13 @@ pub fn normalize_angle(angle: f64) -> f64 {
 /// turret turns toward +y (the angle grows). The result is in the range
 /// 0 ≤ angle < 2π.
 pub fn turn_turret(current: f64, target: f64) -> f64 {
-    // Tolerance for rounding in the difference of two angles.
-    const EPSILON: f64 = 1e-9;
-    let limit = PI / 10.0;
+    turn_toward(current, target, PI / 10.0)
+}
+
+/// `current` turned toward `target` by the shorter way, at most `limit`
+/// (FR-52, FR-58): `target` itself when the difference is at most `limit`,
+/// and toward +y when the target is exactly opposite.
+fn turn_toward(current: f64, target: f64, limit: f64) -> f64 {
     let diff = (target - current).rem_euclid(TAU);
     if diff <= limit + EPSILON || diff >= TAU - limit - EPSILON {
         target
@@ -581,6 +683,62 @@ pub fn turn_turret(current: f64, target: f64) -> f64 {
     } else {
         normalize_angle(current - limit)
     }
+}
+
+/// Whether a point is on the front of a robot (FR-56, FR-62).
+///
+/// (`x`, `y`) is the robot's center, `angle` its angle in radians and
+/// (`px`, `py`) the point: where a bullet stopped, or the center of a robot
+/// in reach of a strike. Returns `true` when the angle between the robot's
+/// angle and the direction from the center to the point is at most π/3
+/// (60 degrees), whatever the distance.
+pub fn in_front(x: f64, y: f64, angle: f64, px: f64, py: f64) -> bool {
+    let direction = (py - y).atan2(px - x);
+    let diff = (direction - angle + PI).rem_euclid(TAU) - PI;
+    diff.abs() <= PI / 3.0 + EPSILON
+}
+
+/// The flight direction of a missile after one frame of turning toward its
+/// target (FR-58).
+///
+/// `current` is the missile's flight direction and `target` the direction
+/// from the missile to its target's center, both in radians; any value is
+/// allowed. The missile turns by the shorter way, at most π/30. Returns
+/// `target` when the difference is at most π/30; when the target is exactly
+/// behind (a difference of π), the missile turns toward +y (the angle
+/// grows). The result is equal to the new direction modulo 2π.
+pub fn turn_missile(current: f64, target: f64) -> f64 {
+    turn_toward(current, target, PI / 30.0)
+}
+
+/// The robot a missile at (`x`, `y`) fired by the robot with ID `owner`
+/// turns toward (FR-58).
+///
+/// `robots` holds all robots in ascending ID order. Returns the index in
+/// `robots` of the nearest living robot other than the owner whose center is
+/// at most 400 from the missile; of two equally near robots the one with the
+/// lower ID. Returns `None` when there is no such robot.
+pub fn missile_target(x: f64, y: f64, owner: u32, robots: &[Robot]) -> Option<usize> {
+    robots
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.is_alive() && r.id != owner)
+        .map(|(i, r)| (i, (r.x - x).hypot(r.y - y)))
+        .filter(|&(_, distance)| distance <= MISSILE_SIGHT)
+        // `min_by` keeps the first of equal distances: the lower ID.
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// Whether a strike of `striker` reaches `other` (FR-62).
+///
+/// Returns `true` when the center of `other` is at most 80 from the center of
+/// `striker` and on its front (the angle between the striker's angle and the
+/// direction to `other` is at most π/3). It does not check that `other` is
+/// alive or is another robot than `striker`; the caller does.
+pub fn strike_hits(striker: &Robot, other: &Robot) -> bool {
+    let distance = (other.x - striker.x).hypot(other.y - striker.y);
+    distance <= STRIKE_REACH && in_front(striker.x, striker.y, striker.angle, other.x, other.y)
 }
 
 /// The result of a match that reached the frame limit (FR-43).
@@ -664,6 +822,9 @@ mod tests {
             boost_left,
             cannon: weapon,
             machine_gun: weapon,
+            missile: weapon,
+            melee_ready_at: 0,
+            shield: false,
             destroyed_at: None,
             boost_locked,
             error_reported: false,
@@ -677,6 +838,211 @@ mod tests {
         assert!(!robot(0.5, false).boost_unavailable());
         assert!(robot(0.0, true).boost_unavailable());
         assert!(robot(99.5, true).boost_unavailable());
+    }
+
+    #[test]
+    fn fr_57_missile_numbers() {
+        let gun = BulletKind::Missile;
+        assert_eq!((gun.damage(), gun.magazine()), (25, 4));
+        assert_eq!(gun.speed(), 240.0);
+        // Fire interval while shots are left, down to the last one.
+        assert_eq!((gun.delay(3), gun.delay(1)), (60, 60));
+        assert_eq!(gun.reload(), 400);
+    }
+
+    #[test]
+    fn fr_40_missile_bullet_type_name() {
+        assert_eq!(BulletKind::Missile.name(), "missile");
+    }
+
+    #[test]
+    fn ac_80_front_of_a_robot_with_angle_0() {
+        assert!(in_front(0.0, 0.0, 0.0, 24.0, 0.0));
+        assert!(in_front(0.0, 0.0, 0.0, 17.0, 17.0));
+        assert!(!in_front(0.0, 0.0, 0.0, 0.0, 24.0));
+        assert!(!in_front(0.0, 0.0, 0.0, 0.0, -24.0));
+        assert!(!in_front(0.0, 0.0, 0.0, -24.0, 0.0));
+    }
+
+    #[test]
+    fn ac_80_front_of_a_robot_with_angle_half_pi() {
+        assert!(in_front(0.0, 0.0, PI / 2.0, 0.0, 24.0));
+        assert!(!in_front(0.0, 0.0, PI / 2.0, 24.0, 0.0));
+    }
+
+    /// The point at `degrees` and `distance` from (300, 200).
+    fn point_at(degrees: f64, distance: f64) -> (f64, f64) {
+        let angle = degrees * DEG;
+        (
+            300.0 + angle.cos() * distance,
+            200.0 + angle.sin() * distance,
+        )
+    }
+
+    #[test]
+    fn fr_56_front_ends_at_60_degrees_on_both_sides() {
+        for (degrees, front) in [
+            (59.99, true),
+            (60.01, false),
+            (-59.99, true),
+            (-60.01, false),
+        ] {
+            let (px, py) = point_at(degrees, 24.0);
+            assert_eq!(in_front(300.0, 200.0, 0.0, px, py), front, "{degrees}");
+        }
+    }
+
+    #[test]
+    fn fr_56_front_wraps_around_angle_zero() {
+        // Robot angle 350 degrees: 40 degrees is 50 away, 60 degrees is 70 away.
+        let (px, py) = point_at(40.0, 24.0);
+        assert!(in_front(300.0, 200.0, 350.0 * DEG, px, py));
+        let (px, py) = point_at(60.0, 24.0);
+        assert!(!in_front(300.0, 200.0, 350.0 * DEG, px, py));
+        // Robot angle 10 degrees: 320 degrees is 50 away, 300 degrees is 70 away.
+        let (px, py) = point_at(320.0, 24.0);
+        assert!(in_front(300.0, 200.0, 10.0 * DEG, px, py));
+        let (px, py) = point_at(300.0, 24.0);
+        assert!(!in_front(300.0, 200.0, 10.0 * DEG, px, py));
+    }
+
+    #[test]
+    fn fr_56_front_does_not_depend_on_the_distance() {
+        let (px, py) = point_at(30.0, 70.0);
+        assert!(in_front(300.0, 200.0, 0.0, px, py));
+        let (px, py) = point_at(90.0, 1.0);
+        assert!(!in_front(300.0, 200.0, 0.0, px, py));
+    }
+
+    /// Two angles are the same direction, to 6 decimals.
+    fn same_direction(actual: f64, expected: f64) {
+        let diff = (actual - expected + PI).rem_euclid(TAU) - PI;
+        assert!(diff.abs() < 1e-6, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn ac_87_missile_turns_at_most_6_degrees() {
+        same_direction(turn_missile(0.0, PI / 2.0), PI / 30.0);
+        same_direction(turn_missile(0.0, -PI / 2.0), -PI / 30.0);
+    }
+
+    #[test]
+    fn ac_87_missile_snaps_to_a_target_within_the_limit() {
+        same_direction(turn_missile(0.0, PI / 60.0), PI / 60.0);
+    }
+
+    #[test]
+    fn ac_87_target_exactly_behind_turns_the_missile_toward_plus_y() {
+        same_direction(turn_missile(0.0, PI), PI / 30.0);
+    }
+
+    #[test]
+    fn fr_58_missile_difference_of_exactly_6_degrees_snaps() {
+        same_direction(turn_missile(1.0, 1.0 + PI / 30.0), 1.0 + PI / 30.0);
+        same_direction(turn_missile(1.0, 1.0 - PI / 30.0), 1.0 - PI / 30.0);
+        same_direction(turn_missile(0.3, 0.3), 0.3);
+    }
+
+    #[test]
+    fn fr_58_missile_takes_the_shorter_way_across_zero() {
+        same_direction(turn_missile(350.0 * DEG, 30.0 * DEG), 356.0 * DEG);
+        same_direction(turn_missile(10.0 * DEG, 330.0 * DEG), 4.0 * DEG);
+        same_direction(turn_missile(0.0, 270.0 * DEG), 354.0 * DEG);
+        same_direction(turn_missile(357.0 * DEG, 2.0 * DEG), 2.0 * DEG);
+        // Exactly behind, from 177 degrees: the +y way goes on to 183.
+        same_direction(turn_missile(177.0 * DEG, 357.0 * DEG), 183.0 * DEG);
+    }
+
+    /// A living robot `id` at (`x`, `y`) with angle 0.
+    fn robot_at(id: u32, x: f64, y: f64) -> Robot {
+        Robot {
+            id,
+            x,
+            y,
+            ..robot(BOOST_MAX, false)
+        }
+    }
+
+    #[test]
+    fn fr_58_missile_target_is_the_nearest_robot() {
+        let robots = [
+            robot_at(1, 100.0, 300.0),
+            robot_at(2, 500.0, 300.0),
+            robot_at(3, 300.0, 400.0),
+        ];
+        assert_eq!(missile_target(250.0, 300.0, 1, &robots), Some(2));
+        assert_eq!(missile_target(450.0, 300.0, 1, &robots), Some(1));
+    }
+
+    #[test]
+    fn fr_58_missile_never_targets_its_owner() {
+        let robots = [robot_at(1, 100.0, 300.0), robot_at(2, 400.0, 300.0)];
+        // Just fired: the missile is at its owner's center.
+        assert_eq!(missile_target(100.0, 300.0, 1, &robots), Some(1));
+        assert_eq!(missile_target(390.0, 300.0, 2, &robots), Some(0));
+    }
+
+    #[test]
+    fn fr_58_equally_near_robots_give_the_lower_id() {
+        let robots = [
+            robot_at(1, 0.0, 0.0),
+            robot_at(2, 400.0, 300.0),
+            robot_at(3, 200.0, 300.0),
+        ];
+        assert_eq!(missile_target(300.0, 300.0, 1, &robots), Some(1));
+    }
+
+    #[test]
+    fn fr_58_destroyed_robot_is_not_a_target() {
+        let mut robots = [
+            robot_at(1, 100.0, 300.0),
+            robot_at(2, 200.0, 300.0),
+            robot_at(3, 400.0, 300.0),
+        ];
+        robots[1].destroyed_at = Some(7);
+        assert_eq!(missile_target(210.0, 300.0, 1, &robots), Some(2));
+    }
+
+    #[test]
+    fn fr_58_robot_farther_than_400_is_not_a_target() {
+        let robots = [robot_at(1, 100.0, 300.0), robot_at(2, 900.0, 300.0)];
+        assert_eq!(missile_target(499.0, 300.0, 1, &robots), None);
+        // Exactly 400 is still "at most 400".
+        assert_eq!(missile_target(500.0, 300.0, 1, &robots), Some(1));
+        // The owner alone is no target, however near.
+        assert_eq!(missile_target(110.0, 300.0, 1, &robots[..1]), None);
+        assert_eq!(missile_target(110.0, 300.0, 1, &[]), None);
+    }
+
+    #[test]
+    fn fr_62_strike_reaches_80() {
+        let striker = robot_at(1, 100.0, 300.0);
+        assert!(strike_hits(&striker, &robot_at(2, 170.0, 300.0)));
+        assert!(strike_hits(&striker, &robot_at(2, 180.0, 300.0)));
+        assert!(!strike_hits(&striker, &robot_at(2, 180.01, 300.0)));
+    }
+
+    #[test]
+    fn fr_62_strike_hits_only_the_front_60_degrees() {
+        let striker = robot_at(1, 300.0, 200.0);
+        for (degrees, hit) in [
+            (59.99, true),
+            (60.01, false),
+            (-59.99, true),
+            (180.0, false),
+        ] {
+            let (x, y) = point_at(degrees, 70.0);
+            assert_eq!(strike_hits(&striker, &robot_at(2, x, y)), hit, "{degrees}");
+        }
+    }
+
+    #[test]
+    fn fr_62_strike_follows_the_body_not_the_turret() {
+        let mut striker = robot_at(1, 300.0, 200.0);
+        striker.angle = PI / 2.0;
+        // The turret still points to +x; the body points to +y.
+        assert!(strike_hits(&striker, &robot_at(2, 300.0, 270.0)));
+        assert!(!strike_hits(&striker, &robot_at(2, 370.0, 200.0)));
     }
 
     #[test]

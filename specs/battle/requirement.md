@@ -3,7 +3,7 @@ type: Requirement
 title: Battle
 description: Run one match between 2 to 16 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T19:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T21:00:00Z" }
 ---
 
 # Battle
@@ -51,8 +51,8 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-19: A match runs in frames of 0.05 seconds, numbered from 0. Every frame does these steps in order:
   1. Build the `input` of every living robot from the state at the start of the frame, then call each robot's `update` in ascending ID order.
   2. For each living robot in ascending ID order: turn, turn the turret (FR-50 to FR-52), then move (FR-20 to FR-24).
-  3. For each living robot in ascending ID order: fire the cannon, then the machine gun (FR-25 to FR-29).
-  4. Move every bullet, oldest first, and find what it hits (FR-30 to FR-31).
+  3. For each living robot in ascending ID order: fire the cannon, then the machine gun, then a missile (FR-25 to FR-29, FR-57), then strike (FR-62 to FR-64).
+  4. Move every bullet, oldest first, and find what it hits (FR-30 to FR-31). A missile first turns toward its target (FR-58).
   5. Apply all damage of the frame at once, then remove every robot whose HP is 0 or less (FR-32).
   6. Decide whether the match has ended (FR-41 to FR-43).
 
@@ -83,6 +83,23 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-28: A bullet never hits the robot that fired it.
 - FR-29: A bullet can hit every other living robot.
 
+### Shield
+- FR-53: The shield of a robot is up in a frame when the output key `shield` of that frame is `true`. There is no timer and no energy: it can be up in every frame. The `shield` value in `input` (of the robot itself and of an enemy) tells whether the shield was up in the previous frame; it is `false` in frame 0.
+- FR-54: In a frame in which its shield is up, a robot fires no weapon and does not strike, as if `cannon`, `machine_gun`, `missile` and `melee` were `false`.
+- FR-55: In a frame in which its shield is up, a robot does not boost, as if `boost` were `false`; the frame counts as a frame without boost in FR-23.
+- FR-56: A bullet that hits a robot whose shield is up deals no damage when the hit point is on the robot's front: when the angle between the robot's angle (after its turn of that frame) and the direction from the robot's center to the point where the bullet stopped is at most π/3 (60 degrees). The bullet is removed as after any hit. A hit point outside the front deals the full damage.
+
+### Missile
+- FR-57: The missile is a third weapon. It fires as in FR-25 to FR-27 with the output key `missile` and these numbers: damage 25, speed 240 per second (12 per frame), fire interval 60 frames, magazine 4, reload 400 frames. It does not share timers with the other weapons. A missile is a bullet: FR-28 to FR-32 hold for it.
+- FR-58: In each frame, before it moves, a missile turns toward its target. The target is the nearest living robot other than its owner whose center is at most 400 from the missile (positions after step 2); of two equally near robots the one with the lower ID. The missile's flight direction turns toward the direction from the missile to the target's center by the shorter way, at most π/30 radians (6 degrees) in the frame; when the difference is at most π/30, the direction becomes the direction to the target. When the target is exactly behind (a difference of π), the missile turns toward +y. Its speed stays 240 per second. A missile without a target flies straight on.
+- FR-59: A missile also turns in the frame in which it was fired.
+- FR-60: A missile that hit nothing in its 200th frame of flight is removed after that frame's move. The frame in which it was fired is its first frame of flight.
+
+### Melee
+- FR-62: A robot strikes in a frame when the output key `melee` is `true` and the strike is ready. The strike hits every other living robot whose center is at most 80 from the striker's center and for which the angle between the striker's angle and the direction from the striker's center to that robot's center is at most π/3 (60 degrees), with the positions and angles after step 2. Each robot hit takes 30 damage, applied in step 5 with the other damage of the frame. Obstacles do not stop a strike.
+- FR-63: After a strike in frame f the strike is next ready in frame f + 40, whether it hit a robot or not. A request while the strike is not ready does nothing.
+- FR-64: A shield does not reduce the damage of a strike.
+
 ### Bullets
 - FR-30: In each frame, including the frame in which it was fired, a bullet travels the straight segment from its position to its position plus one frame of velocity. It stops at the first thing on that segment: a living robot other than its owner (the segment touches the robot's circle, at the robot's position after step 2) or an obstacle (the segment touches the rectangle). If a robot and an obstacle are equally near, the obstacle counts. A bullet that hits a robot deals its damage; a bullet that hits anything is removed. Obstacles are never damaged.
 - FR-31: A bullet that hit nothing and whose new position is outside the field (x < 0, x > 1920, y < 0 or y > 1440) is removed.
@@ -99,7 +116,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-49: The limits of FR-37 and FR-38 also count what runs inside a coroutine. `coroutine.resume` returns a limit error instead of raising it, but the instruction count is not reset, so a script that goes on after that is stopped again within the next 1,000 instructions and the call of `update` ends with the error of FR-37. Each call of `coroutine.create` or `coroutine.wrap` counts as 1,000 instructions, so a script cannot run uncounted code in many short coroutines.
 
 ### Output of `update`
-- FR-39: `update` returns a table with the optional keys `cannon`, `machine_gun`, `boost` (booleans, default `false`), `throttle` and `turn` (numbers, default 0), and `aim` (FR-51). A boolean key counts as `true` only when its value is the boolean `true`. A number key with a value that is not a Lua number, or is NaN (not a number), counts as 0. `throttle` is limited to 0 to 100 and `turn` to −100 to 100. A return value that is not a table counts as an empty table.
+- FR-39: `update` returns a table with the optional keys `cannon`, `machine_gun`, `missile`, `melee`, `shield`, `boost` (booleans, default `false`), `throttle` and `turn` (numbers, default 0), and `aim` (FR-51). A boolean key counts as `true` only when its value is the boolean `true`. A number key with a value that is not a Lua number, or is NaN (not a number), counts as 0. `throttle` is limited to 0 to 100 and `turn` to −100 to 100. A return value that is not a table counts as an empty table.
 
 ### Input of `update`
 - FR-40: `update(input)` receives a new table every frame; changing it has no effect on the match. Its content:
@@ -109,10 +126,10 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
   | `frame` | index of the current frame (integer) |
   | `field` | `{ width = 1920, height = 1440 }` |
   | `view_radius` | `400` |
-  | `self` | the robot itself: `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `boost_left` (the boost reserve in frames), `cannon` and `machine_gun` (each `{ ammo = <shots left>, wait = <frames until ready> }`, where `wait` is 0 when the weapon is ready in this frame) |
-  | `enemies` | array of the other living robots in view, in ascending ID order; each has `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp` |
+  | `self` | the robot itself: `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `boost_left` (the boost reserve in frames), `cannon`, `machine_gun` and `missile` (each `{ ammo = <shots left>, wait = <frames until ready> }`, where `wait` is 0 when the weapon is ready in this frame), `melee` (`{ wait = <frames until the next strike is ready> }`, FR-63) and `shield` (boolean, FR-53) |
+  | `enemies` | array of the other living robots in view, in ascending ID order; each has `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `shield` (boolean, FR-53) |
   | `obstacles` | array of the obstacles in view, in arena order; each has `x`, `y`, `width`, `height` |
-  | `bullets` | array of the bullets in view, oldest first, including the robot's own; each has `x`, `y`, `vx`, `vy`, `type` (`"cannon"` or `"machine_gun"`) and `owner` (ID of the robot that fired it) |
+  | `bullets` | array of the bullets in view, oldest first, including the robot's own; each has `x`, `y`, `vx`, `vy`, `type` (`"cannon"`, `"machine_gun"` or `"missile"`) and `owner` (ID of the robot that fired it) |
 
   `id`, `hp`, `ammo`, `wait`, `frame` and `owner` are integers.
   `angle` is the robot's angle in radians. `turret` is the turret's angle (FR-50) in degrees, 0 ≤ `turret` < 360, the unit of `aim`.
@@ -263,6 +280,39 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 
 ### Sample bots
 - AC-60 (FR-47): When `luabots-sim --seed 1 bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua` (paths from the repository root), then the exit code is 0, stderr is empty and the first line of stdout is `seed: 1`.
+- AC-75 (FR-53, FR-56): Given `face-off.layout`, `cannon-once.lua`, `shield-always.lua`, then the `result` line is `result: draw 1 2` and the `robot 2` line is `robot 2: hp=100 x=500.00 y=300.00 angle=3.14`.
+- AC-76 (FR-56): Given `duel.layout`, `cannon-once.lua`, `shield-always.lua`, then the `robot 2` line is `robot 2: hp=80 x=500.00 y=300.00 angle=0.00`.
+- AC-77 (FR-54): Given `bump-robot.layout`, `shield-attack.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=100 x=200.00 y=300.00 angle=0.00` and stderr is `robot 1: frame 5: 5 0 40 0 4 0 0`.
+- AC-78 (FR-55): Given `duel.layout`, `shield-boost-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 20: 200.00 100.0`.
+- AC-79 (FR-53): Given `duel.layout`, `shield-probe.lua`, `shield-always.lua`, then stderr is `robot 1: frame 2: false false true true` (the robot's own shield and the enemy's shield seen in frame 0, then both seen in frame 2).
+- AC-80 (FR-56): The front function gives, for a robot at (0, 0) with angle 0: front for the hit points (24, 0) and (17, 17), not front for (0, 24), (0, −24) and (−24, 0); for a robot at (0, 0) with angle π/2: front for (0, 24), not front for (24, 0) (unit test).
+- AC-81 (FR-57): Given `duel.layout`, `missile-once.lua`, `idle.lua`, then the `result` line is `result: win 1` and the `robot 2` line is `robot 2: hp=75 x=500.00 y=300.00 angle=0.00`.
+- AC-82 (FR-57): Given `duel.layout`, `missile-always.lua`, `idle.lua`, then stdout is:
+  ```text
+  seed: 0
+  frames: 212
+  result: win 1
+  robot 1: hp=100 x=100.00 y=300.00 angle=0.00
+  robot 2: destroyed at frame 211
+  ```
+- AC-83 (FR-57, FR-40): Given `duel.layout`, `missile-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 3 59 1 112.00 300.00 240.00 0.00 missile 1` (ammunition and wait of the missile weapon, then the number of bullets in view and the x, y, vx, vy, type and owner of the first).
+- AC-84 (FR-58, FR-59): Given `homing.layout`, `missile-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=75 x=300.00 y=500.00 angle=0.00`. Given `homing.layout`, `cannon-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=100 x=300.00 y=500.00 angle=0.00`.
+- AC-85 (FR-56, FR-57): Given `face-off.layout`, `missile-once.lua`, `shield-always.lua`, then the `robot 2` line is `robot 2: hp=100 x=500.00 y=300.00 angle=3.14`.
+- AC-86 (FR-60): Given `orbit.layout`, `missile-life-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 200: 1 0` (the number of bullets in view in frame 199, then in frame 200) and the `robot 2` line is `robot 2: hp=100 x=400.00 y=400.00 angle=0.00`.
+- AC-87 (FR-58): The missile-turn function gives, for a missile flying along angle 0: the new angle π/30 for a target direction of π/2, −π/30 for −π/2, π/60 for π/60, and π/30 for π, each to 6 decimals (unit test).
+- AC-88 (FR-62): Given `melee.layout`, `melee-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=70 x=170.00 y=300.00 angle=0.00`.
+- AC-89 (FR-62, FR-63): Given `melee.layout`, `melee-always.lua`, `idle.lua`, then stdout is:
+  ```text
+  seed: 0
+  frames: 121
+  result: win 1
+  robot 1: hp=100 x=100.00 y=300.00 angle=0.00
+  robot 2: destroyed at frame 120
+  ```
+- AC-90 (FR-62): Given `duel.layout`, `melee-always.lua`, `idle.lua`, then stdout is the idle report. Given `melee.layout`, `idle.lua`, `melee-always.lua`, then the `robot 1` line is `robot 1: hp=100 x=100.00 y=300.00 angle=0.00`.
+- AC-91 (FR-63, FR-40): Given `duel.layout`, `melee-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 0 39` (the wait of the strike seen in frame 0, then in frame 1).
+- AC-92 (FR-64): Given `melee-face.layout`, `melee-once.lua`, `shield-always.lua`, then the `robot 2` line is `robot 2: hp=70 x=170.00 y=300.00 angle=3.14`.
+- AC-93 (FR-39): Given `melee.layout`, `truthy-keys.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=100 x=170.00 y=300.00 angle=0.00`.
 
 ## Out of Scope
 - A window or any graphics (see [Game window](../game-window/requirement.md)).
@@ -271,6 +321,8 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - Checking a layout file for overlapping robots or obstacles.
 - Damage from collisions, and destructible obstacles.
 - Reloading a magazine before it is empty.
+- Shooting down a missile, choosing a missile's target, and blast damage around a hit.
+- A limit on how long a shield stays up.
 - Moving backward.
 - Limiting real time: the limits count Lua instructions and memory, so a script can still stall a match with slow library calls, such as a pathological `string.find` pattern or huge `string.rep` results in a loop.
 - Line of sight: obstacles do not hide anything that is in view.
