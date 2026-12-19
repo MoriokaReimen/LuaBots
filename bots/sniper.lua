@@ -28,10 +28,26 @@ local function lead(me, e)
   return math.atan(py + e.vy * t, px + e.vx * t)
 end
 
+-- Goes for a health pack: while HP is at most 70 and a pack is in view, turns the hull toward the nearest
+-- one at full throttle. The turret and the weapons in `out` stay as they are. Returns `out`.
+local function seek_pack(input, out)
+  local me, pack, best = input.self, nil, math.huge
+  if me.hp > 70 then return out end
+  for _, p in ipairs(input.packs) do
+    local d = (p.x - me.x) ^ 2 + (p.y - me.y) ^ 2
+    if d < best then pack, best = p, d end
+  end
+  if pack then
+    local diff = (math.atan(pack.y - me.y, pack.x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
+    out.turn, out.throttle = diff / (math.pi / 20) * 100, 100
+  end
+  return out
+end
+
 function update(input)
   local me = input.self
   local target, dist = nearest(me, input.enemies)
-  if not target then return { turn = 50 } end -- search on the spot
+  if not target then return seek_pack(input, { turn = 50 }) end -- search on the spot
 
   local aim = math.deg(lead(me, target)) -- degrees, like input.self.turret
   local out = { aim = aim, cannon = math.abs((me.turret - aim + 180) % 360 - 180) < 3 }
@@ -41,5 +57,5 @@ function update(input)
     out.turn = turn_toward(me, away)
     out.throttle = math.cos(away - me.angle) > 0 and 100 or 0
   end
-  return out
+  return seek_pack(input, out)
 end
