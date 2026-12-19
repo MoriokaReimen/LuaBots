@@ -130,6 +130,27 @@ mod tests {
     }
 
     #[test]
+    fn game_window_ac_44_template_names_every_output_key() {
+        // Game window FR-29: the output keys of Battle FR-39.
+        let keys = [
+            "throttle",
+            "turn",
+            "aim",
+            "cannon",
+            "machine_gun",
+            "missile",
+            "melee",
+            "shield",
+            "boost",
+        ];
+        let missing: Vec<&str> = keys
+            .into_iter()
+            .filter(|key| !TEMPLATE.contains(&format!("{key} = ")))
+            .collect();
+        assert_eq!(missing, Vec::<&str>::new());
+    }
+
+    #[test]
     fn ac_2_update_that_is_not_a_function_is_not_defined() {
         assert_eq!(build_status("update = 1"), NO_UPDATE);
     }

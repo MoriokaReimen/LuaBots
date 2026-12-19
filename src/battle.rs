@@ -254,6 +254,10 @@ pub struct Events {
     /// IDs of the robots that moved with boost in the frame (FR-23), in
     /// ascending order. A boosting robot that did not move is not listed.
     pub boosted: Vec<u32>,
+    /// IDs of the robots that struck in the frame (FR-62), in ascending
+    /// order, whether the strike hit a robot or not. A request while the
+    /// strike is not ready, or while the shield is up (FR-54), is not listed.
+    pub strikes: Vec<u32>,
 }
 
 /// What a bullet hits in a frame.
@@ -516,6 +520,7 @@ impl Match {
                 continue;
             }
             self.robots[index].melee_ready_at = frame + STRIKE_INTERVAL;
+            self.events.strikes.push(self.robots[index].id);
             let striker = &self.robots[index];
             for (other, hurt) in self.robots.iter().zip(&mut damage) {
                 if other.id != striker.id && other.is_alive() && strike_hits(striker, other) {
@@ -1270,6 +1275,68 @@ mod tests {
             assert_eq!(game.events().impacts, Vec::new());
         }
         assert!(game.bullets().is_empty());
+    }
+
+    /// The match of game-window AC-41: robot 1 at (100, 300), controlled by
+    /// `source`, and robot 2 at (500, 300), which does nothing; both with
+    /// angle 0, no obstacles.
+    fn strike_match(source: &str) -> Match {
+        let script = |name, source, id| Script::from_source(name, source, 0, id).expect("loads");
+        let start = |x| crate::arena::RobotStart {
+            x,
+            y: 300.0,
+            angle: 0.0,
+        };
+        let arena = Arena {
+            obstacles: Vec::new(),
+            robots: vec![start(100.0), start(500.0)],
+        };
+        let idle = "function update() return {} end";
+        Match::new(
+            vec![script("one.lua", source, 1), script("two.lua", idle, 2)],
+            arena,
+        )
+    }
+
+    /// Robot 1 asks for a strike in every frame.
+    const ALWAYS_MELEE: &str = "function update() return { melee = true } end";
+
+    #[test]
+    fn game_window_ac_41_strike_is_reported_in_frame_0_and_not_in_frame_1() {
+        let mut game = strike_match(ALWAYS_MELEE);
+        game.step();
+        assert_eq!(game.events().strikes, vec![1]);
+        game.step();
+        assert_eq!(game.events().strikes, Vec::<u32>::new());
+    }
+
+    #[test]
+    fn game_window_ac_41_next_strike_is_reported_in_frame_40() {
+        let mut game = strike_match(ALWAYS_MELEE);
+        game.step();
+        // Frames 1 to 39: the strike is not ready (FR-63).
+        for _ in 1..40 {
+            game.step();
+            assert_eq!(game.events().strikes, Vec::<u32>::new());
+        }
+        game.step();
+        assert_eq!(game.frames(), 41);
+        assert_eq!(game.events().strikes, vec![1]);
+    }
+
+    #[test]
+    fn game_window_fr_38_robot_that_does_not_strike_is_not_reported() {
+        let mut game = strike_match("function update() return {} end");
+        game.step();
+        assert_eq!(game.events().strikes, Vec::<u32>::new());
+    }
+
+    #[test]
+    fn game_window_fr_38_strike_request_behind_a_shield_is_not_reported() {
+        // Battle FR-54: a robot whose shield is up does not strike.
+        let mut game = strike_match("function update() return { melee = true, shield = true } end");
+        game.step();
+        assert_eq!(game.events().strikes, Vec::<u32>::new());
     }
 
     #[test]

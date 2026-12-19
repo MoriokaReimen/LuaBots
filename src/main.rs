@@ -100,6 +100,9 @@ struct Sprites {
     welcome: Picture,
     shell: Picture,
     round: Picture,
+    missile: Picture,
+    shield: Picture,
+    slash: Picture,
     explosion: Picture,
 }
 
@@ -121,6 +124,9 @@ impl Sprites {
             welcome: sprite(include_bytes!("../assets/welcome.png")),
             shell: sprite(include_bytes!("../assets/shell.png")),
             round: sprite(include_bytes!("../assets/round.png")),
+            missile: sprite(include_bytes!("../assets/missile.png")),
+            shield: sprite(include_bytes!("../assets/shield.png")),
+            slash: sprite(include_bytes!("../assets/slash.png")),
             explosion: sprite(include_bytes!("../assets/explosion.png")),
         }
     }
@@ -276,6 +282,9 @@ struct Playing {
     /// The impacts still shown, each with the index of the frame in which
     /// the bullet stopped (FR-40).
     impacts: Vec<(u32, Impact)>,
+    /// The strikes still shown: the index of the frame of the strike and the
+    /// ID of the robot that struck (FR-51).
+    strikes: Vec<(u32, u32)>,
     /// The distance each robot has walked in this match, in the order of
     /// the match's robots (FR-49).
     walked: Vec<f64>,
@@ -300,6 +309,7 @@ impl Playing {
             ticks_after_end: 0,
             shots: Vec::new(),
             impacts: Vec::new(),
+            strikes: Vec::new(),
             walked: vec![0.0; BOTS.len()],
         })
     }
@@ -332,8 +342,8 @@ impl Playing {
         robots.map(|robot| (robot.x, robot.y)).collect()
     }
 
-    /// Remembers the shots and impacts of the frame just simulated and
-    /// drops those whose effect is over (FR-38 to FR-40).
+    /// Remembers the shots, impacts and strikes of the frame just simulated
+    /// and drops those whose effect is over (FR-38 to FR-40, FR-51).
     fn collect_events(&mut self) {
         let frames = self.game.frames();
         let frame = frames.saturating_sub(1);
@@ -342,7 +352,11 @@ impl Playing {
             .extend(events.shots.iter().map(|shot| (frame, shot.clone())));
         self.impacts
             .extend(events.impacts.iter().map(|hit| (frame, hit.clone())));
+        self.strikes
+            .extend(events.strikes.iter().map(|id| (frame, *id)));
         self.shots.retain(|(at, _)| hud::flash_shown(frames, *at));
+        self.strikes
+            .retain(|(at, _)| hud::impact_picture(frames, *at).is_some());
         self.impacts
             .retain(|(at, _)| hud::impact_picture(frames, *at).is_some());
     }
@@ -601,7 +615,8 @@ fn draw_side_panel(view: &View) {
 }
 
 /// Draws the units and effects of `playing` in the layer order of FR-21:
-/// boost flames, robots, muzzle flashes, explosions, bullets, impacts.
+/// boost flames, robots, shields, muzzle flashes, strikes, explosions,
+/// bullets, impacts.
 fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
     let game = &playing.game;
     let frames = playing.ticks();
@@ -611,7 +626,9 @@ fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
             draw_robot(robot, *walked, sprites, view);
         }
     }
+    draw_shields(game, &sprites.shield, view);
     draw_flashes(playing, &sprites.flash, view);
+    draw_strikes(playing, &sprites.slash, view);
     for robot in game.robots() {
         if let Some(frame) = robot.destroyed_at {
             let radius = hud::explosion_radius(frames, frame);
@@ -626,8 +643,9 @@ fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
 fn draw_bullets(game: &Match, sprites: &Sprites, view: &View) {
     for bullet in game.bullets() {
         let texture = match bullet.kind {
-            BulletKind::Cannon | BulletKind::Missile => &sprites.shell,
+            BulletKind::Cannon => &sprites.shell,
             BulletKind::MachineGun => &sprites.round,
+            BulletKind::Missile => &sprites.missile,
         };
         let side = hud::effect_size(bullet.kind).0;
         let angle = hud::bullet_angle(bullet.vx, bullet.vy) as f32;
@@ -696,6 +714,32 @@ fn draw_flashes(playing: &Playing, texture: &Picture, view: &View) {
             let (x, y) = hud::flash_center(robot.x, robot.y, robot.turret, shot.kind);
             let side = effect_side(shot.kind, 24.0);
             view.sprite(texture, x, y, side, (None, robot.turret as f32));
+        }
+    }
+}
+
+/// Draws the shield of every living robot whose shield is up, turned with
+/// the robot (FR-50).
+fn draw_shields(game: &Match, texture: &Picture, view: &View) {
+    let up = |robot: &&Robot| robot.is_alive() && robot.shield;
+    for robot in game.robots().iter().filter(up) {
+        view.sprite(texture, robot.x, robot.y, 72.0, (None, robot.angle as f32));
+    }
+}
+
+/// Draws every remembered strike that is still shown, in front of its
+/// living robot (FR-51, FR-42).
+fn draw_strikes(playing: &Playing, texture: &Picture, view: &View) {
+    let frames = playing.ticks();
+    let robots = playing.game.robots();
+    for (at, id) in &playing.strikes {
+        let robot = robots.iter().find(|robot| robot.id == *id);
+        let Some(robot) = robot.filter(|robot| robot.is_alive()) else {
+            continue;
+        };
+        if let Some(picture) = hud::impact_picture(frames, *at) {
+            let (x, y) = hud::strike_center(robot.x, robot.y, robot.angle);
+            view.sprite(texture, x, y, 96.0, (Some(picture), robot.angle as f32));
         }
     }
 }
