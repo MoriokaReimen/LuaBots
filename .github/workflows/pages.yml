@@ -1,0 +1,56 @@
+# Builds the web version, tests it in a browser and publishes it on GitHub
+# Pages (specs/web-version/requirement.md, FR-11).
+name: Pages
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+      - name: Install the WASI SDK
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$SDK.tar.gz" \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$SDK.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/$SDK.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/$SDK.tar.gz" --directory "$RUNNER_TEMP"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/$SDK" >> "$GITHUB_ENV"
+        env:
+          SDK: wasi-sdk-34.0-x86_64-linux
+          SHA256: b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4
+      - name: Build the site
+        run: web/build.sh
+      - name: Test the site in a browser
+        run: node web/test.mjs
+        env:
+          CHROME: google-chrome
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/web
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
