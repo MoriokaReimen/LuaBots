@@ -23,7 +23,7 @@ use macroquad::prelude::*;
 use crate::edit_area::EditArea;
 
 /// Height of the seed and clock line, in field units (FR-17).
-const TEXT_SIZE: f64 = 24.0;
+const TEXT_SIZE: f64 = 36.0;
 /// Text size of the banner.
 const BANNER_SIZE: u16 = 96;
 
@@ -48,10 +48,21 @@ struct Args {
 /// Dark color of the text shadows and obstacle outlines.
 const DARK: Color = Color::new(0.08, 0.08, 0.1, 1.0);
 /// Fill color of a button, and of one under the mouse.
-const BUTTON: Color = Color::new(0.2, 0.22, 0.3, 1.0);
+const BUTTON: Color = Color::new(0.06, 0.12, 0.3, 1.0);
 const BUTTON_HOT: Color = Color::new(0.3, 0.36, 0.55, 1.0);
-/// Text size of the Code editor screen, in field units.
-const EDITOR_TEXT: f32 = 28.0;
+/// Color of the panel outlines and of the lines around the edit area
+/// (FR-44, FR-47).
+const CYAN: Color = Color::new(0.2, 0.9, 0.95, 1.0);
+/// Text size of the Code editor screen, in field units (FR-46).
+const EDITOR_TEXT: f32 = 42.0;
+
+thread_local! {
+    /// Orbitron Bold, the font of every text outside the edit area (FR-43).
+    /// Loaded at its first use, which needs the window to be open.
+    static FONT: Font = load_ttf_font_from_bytes(include_bytes!("../assets/Orbitron-Bold.ttf"))
+        // The file is built into the binary and is a valid TrueType font.
+        .expect("built-in font");
+}
 
 /// The color of robot `id` in view circles and status cards: blue for the
 /// player (robot 1), red for every enemy (FR-31, FR-37).
@@ -358,13 +369,11 @@ impl Code {
         let height = screen_height() - row - size * 2.0;
         self.area
             .frame(Rect::new(0.0, row, screen_width(), height), size);
-        draw_text(
-            &self.status,
-            size / 2.0,
-            screen_height() - size / 2.0,
-            size,
-            WHITE,
-        );
+        // FR-47: one line directly above the edit area and one directly below.
+        draw_rectangle(0.0, row - 2.0, screen_width(), 2.0, CYAN);
+        draw_rectangle(0.0, row + height, screen_width(), 2.0, CYAN);
+        let baseline = screen_height() - size / 2.0;
+        shadowed_text(&self.status, size / 2.0, baseline, size, WHITE);
         if is_key_pressed(KeyCode::Escape) {
             return None;
         }
@@ -443,23 +452,43 @@ fn play(mut playing: Box<Playing>, seed: u64, sprites: &Sprites) -> Option<Scree
     Some(Screen::Match(playing))
 }
 
-/// Draws a button with `label` in a text of size `size`, centered on the
-/// window point (`x`, `y`). Returns whether it was clicked in this frame.
+/// Draws a button (FR-45) with `label` in a text of size `size`, centered on
+/// the window point (`x`, `y`). Returns whether it was clicked in this frame.
 fn button(label: &str, x: f32, y: f32, size: f32) -> bool {
-    let width = measure_text(label, None, size as u16, 1.0).width + size * 2.0;
+    let width = text_size(label, size).width + size * 2.0;
     let rect = Rect::new(x - width / 2.0, y - size, width, size * 2.0);
     let hot = rect.contains(mouse_position().into());
     let fill = if hot { BUTTON_HOT } else { BUTTON };
-    draw_rectangle(rect.x, rect.y, rect.w, rect.h, fill);
-    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 2.0, WHITE);
+    panel(rect, size / 2.0, fill, 1.0);
     centered_text(label, x, y, size);
     hot && is_mouse_button_pressed(MouseButton::Left)
+}
+
+/// Draws a panel (FR-44) over the window rectangle `rect`: its top-left and
+/// bottom-right corners are cut by `cut` pixels, it is filled with `fill`
+/// and its cyan outline has the opacity `alpha`.
+fn panel(rect: Rect, cut: f32, fill: Color, alpha: f32) {
+    let (x, y, w, h) = (rect.x.into(), rect.y.into(), rect.w.into(), rect.h.into());
+    let points = hud::panel_outline(x, y, w, h, cut.into()).map(|(x, y)| vec2(x as f32, y as f32));
+    // The shape is convex, so a fan from the first point fills it.
+    for pair in points[1..].windows(2) {
+        draw_triangle(points[0], pair[0], pair[1], fill);
+    }
+    let line = Color { a: alpha, ..CYAN };
+    for (from, to) in points.iter().zip(points.iter().cycle().skip(1)) {
+        draw_line(from.x, from.y, to.x, to.y, 2.0, line);
+    }
+}
+
+/// The size of `text` in the font of FR-43 at text size `size`.
+fn text_size(text: &str, size: f32) -> TextDimensions {
+    FONT.with(|font| measure_text(text, Some(font), size as u16, 1.0))
 }
 
 /// Draws white shadowed `text` of size `size` centered on the window point
 /// (`x`, `y`).
 fn centered_text(text: &str, x: f32, y: f32, size: f32) {
-    let dims = measure_text(text, None, size as u16, 1.0);
+    let dims = text_size(text, size);
     let baseline = y - dims.height / 2.0 + dims.offset_y;
     shadowed_text(text, x - dims.width / 2.0, baseline, size, WHITE);
 }
@@ -631,11 +660,19 @@ fn draw_explosion(robot: &Robot, radius: Option<f64>, texture: &Texture2D, view:
 }
 
 /// Draws `text` of size `size` in `color` at window position (`x`, `y`)
-/// over a dark shadow one pixel down and right (FR-23). The shadow is as
-/// opaque as `color`.
+/// over a dark shadow one pixel down and right (FR-23), in the font of
+/// FR-43. The shadow is as opaque as `color`.
 fn shadowed_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
-    draw_text(text, x + 1.0, y + 1.0, size, Color { a: color.a, ..DARK });
-    draw_text(text, x, y, size, color);
+    FONT.with(|font| {
+        let params = TextParams {
+            font: Some(font),
+            font_size: size as u16,
+            color: Color { a: color.a, ..DARK },
+            ..Default::default()
+        };
+        draw_text_ex(text, x + 1.0, y + 1.0, params.clone());
+        draw_text_ex(text, x, y, TextParams { color, ..params });
+    });
 }
 
 /// Draws the seed and the clock in the field's top-left corner and the
@@ -646,7 +683,7 @@ fn draw_texts(game: &Match, seed: u64, view: &View) {
     shadowed_text(&top, x, y, view.len(TEXT_SIZE), WHITE);
     let player_alive = game.robots().first().is_some_and(Robot::is_alive);
     if let Some(banner) = hud::banner(game.result(), player_alive) {
-        let size = measure_text(banner, None, BANNER_SIZE, 1.0);
+        let size = text_size(banner, f32::from(BANNER_SIZE));
         let x = (screen_width() - size.width) / 2.0;
         let y = (screen_height() + size.height) / 2.0;
         shadowed_text(banner, x, y, f32::from(BANNER_SIZE), WHITE);
