@@ -91,7 +91,8 @@ struct Sprites {
     turret_player: Picture,
     turret_enemy: Picture,
     flash: Picture,
-    impact: Picture,
+    blast: Picture,
+    spark: Picture,
     flame: Picture,
     floor: Picture,
     rock: Picture,
@@ -111,7 +112,8 @@ impl Sprites {
             turret_player: sprite(include_bytes!("../assets/turret-player.png")),
             turret_enemy: sprite(include_bytes!("../assets/turret-enemy.png")),
             flash: sprite(include_bytes!("../assets/flash.png")),
-            impact: sprite(include_bytes!("../assets/impact.png")),
+            blast: sprite(include_bytes!("../assets/blast.png")),
+            spark: sprite(include_bytes!("../assets/spark.png")),
             flame: sprite(include_bytes!("../assets/flame.png")),
             floor: sprite(include_bytes!("../assets/floor.png")),
             rock: sprite(include_bytes!("../assets/rock.png")),
@@ -616,25 +618,41 @@ fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
             draw_explosion(robot, radius, &sprites.explosion, view);
         }
     }
+    draw_bullets(game, sprites, view);
+    draw_impacts(playing, sprites, view);
+}
+
+/// Draws every bullet, rotated to its flight direction (FR-15).
+fn draw_bullets(game: &Match, sprites: &Sprites, view: &View) {
     for bullet in game.bullets() {
         let texture = match bullet.kind {
             BulletKind::Cannon => &sprites.shell,
             BulletKind::MachineGun => &sprites.round,
         };
-        let side = effect_side(bullet.kind, 8.0); // FR-15
-        view.sprite(texture, bullet.x, bullet.y, side, (None, 0.0));
+        let side = hud::effect_size(bullet.kind).0;
+        let angle = hud::bullet_angle(bullet.vx, bullet.vy) as f32;
+        view.sprite(texture, bullet.x, bullet.y, side, (None, angle));
     }
+}
+
+/// Draws the impacts still shown, with the picture file of their weapon
+/// (FR-40).
+fn draw_impacts(playing: &Playing, sprites: &Sprites, view: &View) {
+    let frames = playing.ticks();
     for (at, impact) in &playing.impacts {
         if let Some(picture) = hud::impact_picture(frames, *at) {
-            let side = effect_side(impact.kind, 32.0);
-            let part = (Some(picture), 0.0);
-            view.sprite(&sprites.impact, impact.x, impact.y, side, part);
+            let texture = match impact.kind {
+                BulletKind::Cannon => &sprites.blast,
+                BulletKind::MachineGun => &sprites.spark,
+            };
+            let side = hud::effect_size(impact.kind).1;
+            view.sprite(texture, impact.x, impact.y, side, (Some(picture), 0.0));
         }
     }
 }
 
 /// Field side of an effect of weapon `kind`: `cannon` for the cannon and
-/// half of it for the machine gun (FR-15, FR-39, FR-40).
+/// half of it for the machine gun (FR-39).
 fn effect_side(kind: BulletKind, cannon: f64) -> f64 {
     match kind {
         BulletKind::Cannon => cannon,
