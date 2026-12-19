@@ -13,7 +13,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use luabots::arena::{self, FIELD_HEIGHT, FIELD_WIDTH, ROBOT_RADIUS};
-use luabots::battle::{BulletKind, FRAME_SECONDS, Match, Robot, START_HP, VIEW_RADIUS};
+use luabots::battle::{
+    BulletKind, FRAME_SECONDS, Impact, Match, Robot, START_HP, Shot, VIEW_RADIUS,
+};
 use luabots::script::Script;
 use luabots::{editor, hud};
 use macroquad::prelude::*;
@@ -65,6 +67,11 @@ fn team_color(id: u32) -> Color {
 struct Sprites {
     player: Texture2D,
     enemy: Texture2D,
+    turret_player: Texture2D,
+    turret_enemy: Texture2D,
+    flash: Texture2D,
+    impact: Texture2D,
+    flame: Texture2D,
     floor: Texture2D,
     rock: Texture2D,
     hill: Texture2D,
@@ -80,6 +87,11 @@ impl Sprites {
         Self {
             player: sprite(include_bytes!("../assets/robot-player.png")),
             enemy: sprite(include_bytes!("../assets/robot-enemy.png")),
+            turret_player: sprite(include_bytes!("../assets/turret-player.png")),
+            turret_enemy: sprite(include_bytes!("../assets/turret-enemy.png")),
+            flash: sprite(include_bytes!("../assets/flash.png")),
+            impact: sprite(include_bytes!("../assets/impact.png")),
+            flame: sprite(include_bytes!("../assets/flame.png")),
             floor: sprite(include_bytes!("../assets/floor.png")),
             rock: sprite(include_bytes!("../assets/rock.png")),
             hill: sprite(include_bytes!("../assets/hill.png")),
@@ -194,7 +206,7 @@ fn clock_seed() -> u64 {
 enum Screen {
     Welcome,
     Editor,
-    Match(Playing),
+    Match(Box<Playing>),
 }
 
 /// A match on screen and its clock.
@@ -204,6 +216,12 @@ struct Playing {
     pending: f64,
     /// 0.05 s ticks since the match ended; they let explosions finish (FR-16).
     ticks_after_end: u32,
+    /// The shots still showing a muzzle flash, each with the index of the
+    /// frame in which it was fired (FR-39).
+    shots: Vec<(u32, Shot)>,
+    /// The impacts still shown, each with the index of the frame in which
+    /// the bullet stopped (FR-40).
+    impacts: Vec<(u32, Impact)>,
 }
 
 impl Playing {
@@ -223,6 +241,8 @@ impl Playing {
             game: Match::new(scripts, arena::generate(seed, BOTS.len())),
             pending: 0.0,
             ticks_after_end: 0,
+            shots: Vec::new(),
+            impacts: Vec::new(),
         })
     }
 
@@ -232,13 +252,39 @@ impl Playing {
         self.pending += f64::from(seconds);
         while self.pending >= FRAME_SECONDS {
             self.pending -= FRAME_SECONDS;
-            if self.game.result().is_some() {
+            let ended = self.game.result().is_some();
+            if ended {
                 self.ticks_after_end = self.ticks_after_end.saturating_add(1);
             }
             for line in self.game.step() {
                 eprintln!("{line}");
             }
+            if !ended {
+                self.collect_events();
+            }
         }
+    }
+
+    /// Remembers the shots and impacts of the frame just simulated and
+    /// drops those whose effect is over (FR-38 to FR-40).
+    fn collect_events(&mut self) {
+        let frames = self.game.frames();
+        let frame = frames.saturating_sub(1);
+        let events = self.game.events();
+        self.shots
+            .extend(events.shots.iter().map(|shot| (frame, shot.clone())));
+        self.impacts
+            .extend(events.impacts.iter().map(|hit| (frame, hit.clone())));
+        self.shots.retain(|(at, _)| hud::flash_shown(frames, *at));
+        self.impacts
+            .retain(|(at, _)| hud::impact_picture(frames, *at).is_some());
+    }
+
+    /// Number of 0.05 s ticks since the match started; it keeps counting
+    /// after the match ends so that explosions, flashes and impacts finish
+    /// (FR-16, FR-42).
+    fn ticks(&self) -> u32 {
+        self.game.frames().saturating_add(self.ticks_after_end)
     }
 }
 
@@ -349,6 +395,7 @@ impl Code {
         let built = editor::build(self.area.buffer.text(), seed);
         match built.and_then(|player| Playing::start(player, seed)) {
             Ok(playing) => {
+                let playing = Box::new(playing);
                 self.status = editor::BUILD_OK.to_string();
                 Screen::Match(playing)
             }
@@ -367,7 +414,7 @@ fn build_status(result: Result<(), String>) -> String {
 
 /// Advances and draws the match `playing` (FR-10, FR-11, FR-21) and returns
 /// the next screen: the Code editor once Escape is pressed (FR-27).
-fn play(mut playing: Playing, seed: u64, sprites: &Sprites) -> Option<Screen> {
+fn play(mut playing: Box<Playing>, seed: u64, sprites: &Sprites) -> Option<Screen> {
     if is_key_pressed(KeyCode::Escape) {
         return Some(Screen::Editor);
     }
@@ -379,8 +426,7 @@ fn play(mut playing: Playing, seed: u64, sprites: &Sprites) -> Option<Screen> {
     // Texts and cards go between the field and the units (FR-21).
     cards::draw(game, &BOTS.map(|(name, _)| name), &view);
     draw_texts(game, seed, &view);
-    let frames = game.frames().saturating_add(playing.ticks_after_end);
-    draw_units(game, frames, sprites, &view);
+    draw_units(&playing, sprites, &view);
     Some(Screen::Match(playing))
 }
 
@@ -438,17 +484,20 @@ fn draw_view_circles(game: &Match, view: &View) {
     draw_rectangle(0.0, height - view.top, width, view.top, BLACK);
 }
 
-/// Draws the robots, explosions and bullets. `frames` is the number of
-/// 0.05 s ticks since the match started, which keeps counting after the
-/// match ends so that explosions finish (FR-16).
-fn draw_units(game: &Match, frames: u32, sprites: &Sprites, view: &View) {
+/// Draws the units and effects of `playing` in the layer order of FR-21:
+/// boost flames, robots, muzzle flashes, explosions, bullets, impacts.
+fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
+    let game = &playing.game;
+    let frames = playing.ticks();
+    draw_flames(game, &sprites.flame, view);
+    for robot in game.robots().iter().filter(|robot| robot.is_alive()) {
+        draw_robot(robot, sprites, view);
+    }
+    draw_flashes(playing, &sprites.flash, view);
     for robot in game.robots() {
-        match robot.destroyed_at {
-            None => draw_robot(robot, sprites, view),
-            Some(frame) => {
-                let radius = hud::explosion_radius(frames, frame);
-                draw_explosion(robot, radius, &sprites.explosion, view);
-            }
+        if let Some(frame) = robot.destroyed_at {
+            let radius = hud::explosion_radius(frames, frame);
+            draw_explosion(robot, radius, &sprites.explosion, view);
         }
     }
     for bullet in game.bullets() {
@@ -460,19 +509,77 @@ fn draw_units(game: &Match, frames: u32, sprites: &Sprites, view: &View) {
         let side = f64::from(texture.width());
         view.sprite(texture, bullet.x, bullet.y, side, (None, 0.0));
     }
+    for (at, impact) in &playing.impacts {
+        if let Some(picture) = hud::impact_picture(frames, *at) {
+            let side = effect_side(impact.kind, 32.0);
+            let part = (Some(row_picture(&sprites.impact, picture)), 0.0);
+            view.sprite(&sprites.impact, impact.x, impact.y, side, part);
+        }
+    }
 }
 
-/// Draws a living robot: rotated sprite, ID and HP bar (FR-13, FR-14).
+/// Field side of an effect of weapon `kind`: `cannon` for the cannon and
+/// half of it for the machine gun (FR-39, FR-40).
+fn effect_side(kind: BulletKind, cannon: f64) -> f64 {
+    match kind {
+        BulletKind::Cannon => cannon,
+        BulletKind::MachineGun => cannon / 2.0,
+    }
+}
+
+/// The source rectangle of picture `index` in `texture`, a row of square
+/// pictures as high as the file.
+fn row_picture(texture: &Texture2D, index: usize) -> Rect {
+    let size = texture.height();
+    Rect::new(index as f32 * size, 0.0, size, size)
+}
+
+/// Draws a boost flame behind each living robot that moved with boost in
+/// the last simulated frame; none once the match has ended (FR-41, FR-42).
+fn draw_flames(game: &Match, texture: &Texture2D, view: &View) {
+    if game.result().is_some() {
+        return;
+    }
+    let boosted = &game.events().boosted;
+    let source = row_picture(texture, (game.frames() % 2) as usize);
+    let moving = |robot: &&Robot| robot.is_alive() && boosted.contains(&robot.id);
+    for robot in game.robots().iter().filter(moving) {
+        let (x, y) = hud::flame_center(robot.x, robot.y, robot.angle);
+        view.sprite(texture, x, y, 24.0, (Some(source), robot.angle as f32));
+    }
+}
+
+/// Draws the muzzle flash of every remembered shot that is still shown, at
+/// the end of the barrel of its living robot (FR-39, FR-42).
+fn draw_flashes(playing: &Playing, texture: &Texture2D, view: &View) {
+    let frames = playing.ticks();
+    let robots = playing.game.robots();
+    for (at, shot) in &playing.shots {
+        let robot = robots.iter().find(|robot| robot.id == shot.robot);
+        let Some(robot) = robot.filter(|robot| robot.is_alive()) else {
+            continue;
+        };
+        if hud::flash_shown(frames, *at) {
+            let (x, y) = hud::flash_center(robot.x, robot.y, robot.turret, shot.kind);
+            let side = effect_side(shot.kind, 24.0);
+            view.sprite(texture, x, y, side, (None, robot.turret as f32));
+        }
+    }
+}
+
+/// Draws a living robot: hull and turret sprites, ID and HP bar (FR-13,
+/// FR-14).
 fn draw_robot(robot: &Robot, sprites: &Sprites, view: &View) {
     let (x, y) = view.point(robot.x, robot.y);
     let radius = view.len(ROBOT_RADIUS);
-    let texture = if robot.id == 1 {
-        &sprites.player
+    let (hull, turret) = if robot.id == 1 {
+        (&sprites.player, &sprites.turret_player)
     } else {
-        &sprites.enemy
+        (&sprites.enemy, &sprites.turret_enemy)
     };
-    let part = (None, robot.angle as f32);
-    view.sprite(texture, robot.x, robot.y, ROBOT_RADIUS * 2.0, part);
+    let side = ROBOT_RADIUS * 2.0;
+    view.sprite(hull, robot.x, robot.y, side, (None, robot.angle as f32));
+    view.sprite(turret, robot.x, robot.y, side, (None, robot.turret as f32));
     let id = robot.id.to_string();
     shadowed_text(
         &id,
@@ -505,10 +612,7 @@ fn bar_top(y: f32, radius: f32, field_top: f32) -> f32 {
 /// (FR-16).
 fn draw_explosion(robot: &Robot, radius: Option<f64>, texture: &Texture2D, view: &View) {
     if let Some(radius) = radius {
-        // `explosion.png` is a row of square pictures as high as the file.
-        let size = texture.height();
-        let picture = hud::explosion_picture(radius) as f32;
-        let source = Rect::new(picture * size, 0.0, size, size);
+        let source = row_picture(texture, hud::explosion_picture(radius));
         view.sprite(texture, robot.x, robot.y, radius * 2.0, (Some(source), 0.0));
     }
 }

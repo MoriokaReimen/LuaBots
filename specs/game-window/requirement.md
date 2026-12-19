@@ -3,7 +3,7 @@ type: Requirement
 title: Game window
 description: The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T02:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T13:00:00Z" }
 ---
 
 # Game window
@@ -36,7 +36,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 
 ### Drawing
 - FR-12: The field is covered with the floor sprite `floor.png` (dry ground), repeated every 64 field units. Each obstacle is covered with `hill.png` when its width and its height are both at least 96, and with `rock.png` otherwise. The sprite is repeated every 32 field units from the obstacle's top-left corner and cut at its right and bottom edges, with a dark outline.
-- FR-13: Each living robot is drawn as a 48 × 48 sprite (the 32 × 32 picture, enlarged) centered on the robot and rotated to its angle (the sprite faces right at angle 0). The player's robot uses `robot-player.png` (blue) and every enemy uses `robot-enemy.png` (red).
+- FR-13: Each living robot is drawn as two 48 × 48 sprites (32 × 32 pictures, enlarged), both centered on the robot: first the hull, rotated to the robot's angle, then the turret with its gun barrel, rotated to the turret's angle (Battle FR-50). Both pictures face right at angle 0. The player's robot uses `robot-player.png` and `turret-player.png` (blue) and every enemy uses `robot-enemy.png` and `turret-enemy.png` (red).
 - FR-14: Each living robot has its ID drawn beside it and a bar above it whose filled part is `hp / 100` of its length. When the bar above the robot would be outside the field, it is drawn below the robot instead.
 - FR-15: Each bullet is drawn as a sprite centered on it: `shell.png` at 8 × 8 for the cannon, `round.png` at 4 × 4 for the machine gun.
 - FR-16: When a robot is destroyed, an explosion (a circle that grows from radius 24 to radius 72) is drawn at its last position for the next 10 match frames. It is drawn with `explosion.png`, a row of five 32 × 32 pictures, as a square whose side is twice the radius. Picture `floor((radius − 24) × 5 / 48)` (0 to 4, never more than 4) is used. When the match ends during those frames, the explosion still finishes at the same speed (one step per 0.05 seconds) and then disappears.
@@ -55,7 +55,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
   | Match ended with a draw that includes robot 1 | `DRAW` |
   | Match ended with a draw that does not include robot 1 | `GAME OVER` |
   | Match ended with no survivors | `GAME OVER` |
-- FR-21: The layers are drawn in this order, bottom to top: floor, obstacles, view circles (FR-37), status cards and the texts of FR-17 and FR-19, robots, explosions, bullets. So no text or card hides a robot, an explosion or a bullet.
+- FR-21: The layers are drawn in this order, bottom to top: floor, obstacles, view circles (FR-37), status cards and the texts of FR-17 and FR-19, boost flames (FR-41), robots, muzzle flashes (FR-39), explosions, bullets, impacts (FR-40). So no text or card hides a robot, an effect or a bullet.
 - FR-22: Sprites are PNG files in `assets/`. They are built into the binary, so the game runs from any directory. They are scaled without smoothing, so pixels stay sharp.
 - FR-23: Each text is drawn with a dark shadow, one pixel down and right, so that it can be read on the floor.
 - FR-20: After the player's robot is destroyed, the match keeps running and stays on screen until it ends.
@@ -79,6 +79,13 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 
 ### View circles
 - FR-37: Each living robot has a circle of radius 400 (the view radius of Battle FR-44) around its center, filled with 8 % opacity and outlined 2 pixels wide with 50 % opacity, blue for robot 1 and red for every other robot. No part of a circle is visible outside the field. Obstacles do not cut it.
+
+### Effects
+- FR-38: The effects of FR-39 to FR-41 only show what happened in the match; they change nothing in it. After each simulated frame the battle engine tells the window what happened in that frame: which robot fired which weapon, at which point a bullet of which weapon stopped on a robot or an obstacle (Battle FR-30), and which robots moved with boost (Battle FR-23). A bullet that leaves the field gives no impact.
+- FR-39: A muzzle flash is drawn for a shot during the 2 match frames after it was fired. It is the picture `flash.png` (16 × 16, pointing right), drawn 24 × 24 for the cannon and 12 × 12 for the machine gun and rotated to the turret's angle. Its center is on the line from the robot's center along the turret's angle, at distance 34 for the cannon and 28 for the machine gun, so it sits at the end of the barrel. It follows the robot and its turret while it is shown, and is not drawn for a destroyed robot.
+- FR-40: An impact is drawn at the point where a bullet stopped, during the 4 match frames after that. It uses `impact.png`, a row of four 16 × 16 pictures: picture 0 in the first of the four frames, then 1, 2 and 3. It is drawn 32 × 32 for the cannon and 16 × 16 for the machine gun, centered on the point.
+- FR-41: A boost flame is drawn behind each living robot that moved with boost in the last simulated frame. It uses `flame.png`, a row of two 16 × 16 pictures in which the flame points left: picture `frames simulated mod 2`, drawn 24 × 24 and rotated to the robot's angle. Its center is on the line from the robot's center against the robot's angle, at distance 36.
+- FR-42: When the match ends, the flashes and impacts still finish at the same speed (one step per 0.05 seconds), as the explosion of FR-16 does, and the boost flames disappear.
 
 ## Acceptance Criteria
 ACs marked "manual" need a display and a person, so they have no integration test.
@@ -105,6 +112,11 @@ Where such an AC names a pure function, a unit test of that function covers it.
 - AC-19 (FR-34): The weapon-row function gives fraction 0.6 and `12/20` for a machine gun with 12 shots, fraction 0.68 and `RELOAD 3.2s` for a machine gun with 0 shots and wait 64, fraction 0 and `RELOAD 15.0s` for a cannon with 0 shots and wait 300, and fraction 1 and `5/5` for a full cannon; it reports reloading only for the two rows without shots (unit test).
 - AC-20 (FR-35): The boost-row function gives fraction 0.805 and `80%` for a reserve of 80.5 with boost available, and fraction 0.4 and `RECHARGE 40%` for a reserve of 40 with boost unavailable (unit test).
 - AC-21 (FR-32): The title function gives `#1 player.lua (you)` for robot 1 and `#3 patrol.lua` for robot 3 (unit test).
+- AC-25 (FR-39): The flash-center function gives (100, 334) for a cannon shot of a robot at (100, 300) whose turret angle is π/2, and (128, 300) for a machine-gun shot of the same robot with turret angle 0 (unit test, to 6 decimals).
+- AC-26 (FR-40): The impact-picture function gives, for a bullet that stopped in frame 10, picture 0 when 11 frames are simulated, 1 for 12, 3 for 14, and none for 15 and for 10 (unit test).
+- AC-27 (FR-41): The flame-center function gives (64, 300) for a robot at (100, 300) with angle 0 and (100, 264) with angle π/2 (unit test, to 6 decimals).
+- AC-28 (FR-38): In a match with robot 1 at (100, 300) and robot 2 at (500, 300), both with angle 0 and no obstacles, where robot 1 fires its cannon only in frame 0 and robot 2 always returns throttle 0 and `boost = true`: after frame 0 the engine reports exactly one shot (robot 1, cannon) and no impact; after frame 1 no shot and no impact; after frame 18 exactly one impact, of the cannon, at (476, 300) to 6 decimals. Robot 2 never counts as moving with boost, because it does not move. With robot 1 returning throttle 100 and `boost = true`, the engine reports robot 1 as moving with boost after frame 0 (unit test).
+- AC-29 (FR-13, FR-21, FR-39, FR-40, FR-41, FR-42, manual): During a match, the hunter's turret turns toward its target while its hull points elsewhere; every shot shows a flash at the end of the barrel, large for the cannon and small for the machine gun; a bullet that hits a robot or an obstacle shows a short impact there; a boosting robot has a flickering flame behind it.
 - AC-22 (FR-29): When `luabots-sim --seed 1 bots/template.lua bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua` (paths from the repository root), then the exit code is 0 and stderr is empty. The built-in code of the template and of the three enemies loads without error (unit test).
 - AC-23 (FR-24, FR-25, FR-26, FR-27, manual): The game starts with the Welcome Page; `Start Game` opens the Code editor screen; `Play` starts a match; Escape in the match opens the Code editor again; a second `Play` starts a new match from frame 0.
 - AC-24 (FR-21, FR-30, FR-31, FR-32, FR-36, FR-37, manual): During a match, four status cards are in the top-left corner and their bars change with shots, reloads and boost use; a destroyed robot's card is dim and says `DESTROYED`; every living robot has a view circle in its color; a robot that moves under a card stays fully visible.
@@ -113,6 +125,7 @@ Where such an AC names a pure function, a unit test of that function covers it.
 - Any change to the match rules of Battle.
 - A layout file option.
 - Sound.
+- Bullet trails, smoke, track marks, screen shake and any other effect not named in FR-39 to FR-41.
 - Pausing or changing the speed of a match.
 - Choosing the enemies or their number.
 - Showing `print` output inside the window.
