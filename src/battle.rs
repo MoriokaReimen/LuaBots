@@ -183,6 +183,41 @@ pub struct Bullet {
     pub owner: u32,
 }
 
+/// A shot fired in a frame (game-window FR-38).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shot {
+    /// ID of the robot that fired.
+    pub robot: u32,
+    /// The weapon that fired.
+    pub kind: BulletKind,
+}
+
+/// The point where a bullet stopped on a robot or an obstacle in a frame
+/// (FR-30, game-window FR-38).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Impact {
+    /// Position x of the point where the bullet stopped.
+    pub x: f64,
+    /// Position y of the point where the bullet stopped.
+    pub y: f64,
+    /// The weapon that fired the bullet.
+    pub kind: BulletKind,
+}
+
+/// What happened in one simulated frame, for the effects of the game window
+/// (game-window FR-38). It only reports; it changes nothing in the match.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Events {
+    /// The shots fired in the frame, in ascending robot ID order.
+    pub shots: Vec<Shot>,
+    /// The bullets that stopped on a robot or an obstacle in the frame. A
+    /// bullet that left the field is not listed.
+    pub impacts: Vec<Impact>,
+    /// IDs of the robots that moved with boost in the frame (FR-23), in
+    /// ascending order. A boosting robot that did not move is not listed.
+    pub boosted: Vec<u32>,
+}
+
 /// What a bullet hits in a frame.
 enum Hit {
     /// The robot at this index.
@@ -199,6 +234,8 @@ pub struct Match {
     bullets: Vec<Bullet>,
     frames: u32,
     result: Option<String>,
+    /// What happened in the last simulated frame (game-window FR-38).
+    events: Events,
 }
 
 impl Match {
@@ -236,6 +273,7 @@ impl Match {
             bullets: Vec::new(),
             frames: 0,
             result: None,
+            events: Events::default(),
         }
     }
 
@@ -265,6 +303,14 @@ impl Match {
         self.result.as_deref()
     }
 
+    /// What happened in the last simulated frame (game-window FR-38): the
+    /// shots fired, the points where bullets stopped and the robots that
+    /// moved with boost. Empty before the first [`Match::step`]; each step
+    /// replaces the events of the step before.
+    pub fn events(&self) -> &Events {
+        &self.events
+    }
+
     /// Simulates one frame (FR-19). Does nothing once the match has ended.
     ///
     /// Returns the diagnostic lines of FR-36 (`robot <id>: frame <n>:
@@ -274,6 +320,7 @@ impl Match {
         if self.result.is_some() {
             return Vec::new();
         }
+        self.events = Events::default();
         self.refill_magazines();
         let (commands, errors) = self.run_scripts();
         for (index, command) in commands.iter().enumerate() {
@@ -331,6 +378,7 @@ impl Match {
     /// Step 2 for one robot: turn, turn the turret (FR-51), then move one
     /// axis at a time (FR-22).
     fn move_robot(&mut self, index: usize, command: &Command) {
+        let boosting = command.boost && !self.robots[index].boost_locked;
         let distance = self.robots[index].steer(command);
         let robot = &mut self.robots[index];
         let target = command
@@ -356,6 +404,9 @@ impl Match {
         robot.vx = (x - old_x) / FRAME_SECONDS;
         robot.vy = (y - old_y) / FRAME_SECONDS;
         (robot.x, robot.y) = (x, y);
+        if boosting && (x, y) != (old_x, old_y) {
+            self.events.boosted.push(robot.id);
+        }
     }
 
     /// Whether the robot at `index` would overlap an obstacle or another
@@ -396,6 +447,8 @@ impl Match {
                     kind,
                     owner: robot.id,
                 });
+                let robot = robot.id;
+                self.events.shots.push(Shot { robot, kind });
             }
         }
     }
@@ -409,7 +462,15 @@ impl Match {
                 bullet.x + bullet.vx * FRAME_SECONDS,
                 bullet.y + bullet.vy * FRAME_SECONDS,
             );
-            match self.first_hit(&bullet, end) {
+            let hit = self.first_hit(&bullet, end).map(|(t, hit)| {
+                self.events.impacts.push(Impact {
+                    x: bullet.x + (end.0 - bullet.x) * t,
+                    y: bullet.y + (end.1 - bullet.y) * t,
+                    kind: bullet.kind,
+                });
+                hit
+            });
+            match hit {
                 Some(Hit::Robot(index)) => damage[index] += bullet.kind.damage(),
                 Some(Hit::Obstacle) => {}
                 None if in_field(end) => {
@@ -422,9 +483,10 @@ impl Match {
         damage
     }
 
-    /// The first thing on the segment from `bullet` to `end`; an obstacle
-    /// wins against an equally near robot (FR-30).
-    fn first_hit(&self, bullet: &Bullet, end: (f64, f64)) -> Option<Hit> {
+    /// The first thing on the segment from `bullet` to `end`, with the
+    /// fraction of the segment at which the bullet stops; an obstacle wins
+    /// against an equally near robot (FR-30).
+    fn first_hit(&self, bullet: &Bullet, end: (f64, f64)) -> Option<(f64, Hit)> {
         let start = (bullet.x, bullet.y);
         let obstacle = self
             .obstacles
@@ -433,9 +495,9 @@ impl Match {
             .min_by(f64::total_cmp);
         let robot = self.nearest_robot(bullet, end);
         match (robot, obstacle) {
-            (Some((t, index)), Some(wall)) if t < wall => Some(Hit::Robot(index)),
-            (Some((_, index)), None) => Some(Hit::Robot(index)),
-            (_, Some(_)) => Some(Hit::Obstacle),
+            (Some((t, index)), Some(wall)) if t < wall => Some((t, Hit::Robot(index))),
+            (Some((t, index)), None) => Some((t, Hit::Robot(index))),
+            (_, Some(wall)) => Some((wall, Hit::Obstacle)),
             (None, None) => None,
         }
     }
@@ -712,5 +774,125 @@ mod tests {
         let mut game = idle_match(PI / 2.0);
         assert_eq!(game.step(), Vec::<String>::new());
         assert_eq!(game.robots()[0].turret, PI / 2.0);
+    }
+
+    /// The match of game-window AC-28: robot 1 at (100, 300) with `angle`,
+    /// controlled by `source`, and robot 2 at (500, 300) with angle 0, which
+    /// always returns throttle 0 and `boost = true`.
+    fn effects_match(source: &str, angle: f64, obstacles: Vec<Obstacle>) -> Match {
+        let script = |name, source, id| Script::from_source(name, source, 0, id).expect("loads");
+        let start = |x, angle| crate::arena::RobotStart { x, y: 300.0, angle };
+        let arena = Arena {
+            obstacles,
+            robots: vec![start(100.0, angle), start(500.0, 0.0)],
+        };
+        let still = "function update() return { throttle = 0, boost = true } end";
+        Match::new(
+            vec![script("one.lua", source, 1), script("two.lua", still, 2)],
+            arena,
+        )
+    }
+
+    /// Robot 1 fires its cannon only in frame 0.
+    const ONE_SHOT: &str = "function update(input) return { cannon = input.frame == 0 } end";
+
+    /// Simulates frames until frame `index` is done.
+    fn run_through(game: &mut Match, index: u32) {
+        while game.frames() <= index {
+            game.step();
+        }
+    }
+
+    #[test]
+    fn game_window_ac_28_shot_is_reported_only_in_its_frame() {
+        let mut game = effects_match(ONE_SHOT, 0.0, Vec::new());
+        game.step();
+        let shot = Shot {
+            robot: 1,
+            kind: BulletKind::Cannon,
+        };
+        assert_eq!(game.events().shots, vec![shot]);
+        assert_eq!(game.events().impacts, Vec::new());
+        game.step();
+        assert_eq!(game.events().shots, Vec::new());
+        assert_eq!(game.events().impacts, Vec::new());
+    }
+
+    #[test]
+    fn game_window_ac_28_impact_on_a_robot_is_reported_in_frame_18() {
+        let mut game = effects_match(ONE_SHOT, 0.0, Vec::new());
+        run_through(&mut game, 17);
+        assert_eq!(game.events().impacts, Vec::new());
+        game.step();
+        let impacts = &game.events().impacts;
+        assert_eq!(impacts.len(), 1);
+        assert_eq!(impacts[0].kind, BulletKind::Cannon);
+        assert!((impacts[0].x - 476.0).abs() < 1e-6, "x = {}", impacts[0].x);
+        assert!((impacts[0].y - 300.0).abs() < 1e-6, "y = {}", impacts[0].y);
+        assert_eq!(game.events().shots, Vec::new());
+        game.step();
+        assert_eq!(game.events().impacts, Vec::new());
+    }
+
+    #[test]
+    fn game_window_ac_28_boosting_robot_that_stands_still_is_not_reported() {
+        let mut game = effects_match(ONE_SHOT, 0.0, Vec::new());
+        for _ in 0..19 {
+            game.step();
+            assert_eq!(game.events().boosted, Vec::<u32>::new());
+        }
+    }
+
+    #[test]
+    fn game_window_ac_28_robot_moving_with_boost_is_reported() {
+        let source = "function update() return { throttle = 100, boost = true } end";
+        let mut game = effects_match(source, 0.0, Vec::new());
+        game.step();
+        assert_eq!(game.events().boosted, vec![1]);
+    }
+
+    #[test]
+    fn game_window_fr_38_robot_moving_without_boost_is_not_reported() {
+        let source = "function update() return { throttle = 100 } end";
+        let mut game = effects_match(source, 0.0, Vec::new());
+        game.step();
+        assert_eq!(game.events().boosted, Vec::<u32>::new());
+    }
+
+    #[test]
+    fn game_window_fr_38_impact_on_an_obstacle_is_reported() {
+        let wall = Obstacle {
+            x: 310.0,
+            y: 250.0,
+            width: 40.0,
+            height: 100.0,
+        };
+        let mut game = effects_match(ONE_SHOT, 0.0, vec![wall]);
+        // The shell flies 20 per frame from x = 100: it crosses x = 310 in frame 10.
+        run_through(&mut game, 9);
+        assert_eq!(game.events().impacts, Vec::new());
+        game.step();
+        let impacts = &game.events().impacts;
+        assert_eq!(impacts.len(), 1);
+        assert_eq!(impacts[0].kind, BulletKind::Cannon);
+        assert!((impacts[0].x - 310.0).abs() < 1e-6, "x = {}", impacts[0].x);
+        assert!((impacts[0].y - 300.0).abs() < 1e-6, "y = {}", impacts[0].y);
+    }
+
+    #[test]
+    fn game_window_fr_38_bullet_leaving_the_field_gives_no_impact() {
+        // Robot 1 faces left: its shell leaves the field at x = 0 in frame 5.
+        let mut game = effects_match(ONE_SHOT, PI, Vec::new());
+        for _ in 0..8 {
+            game.step();
+            assert_eq!(game.events().impacts, Vec::new());
+        }
+        assert!(game.bullets().is_empty());
+    }
+
+    #[test]
+    fn game_window_fr_38_no_events_before_the_first_frame() {
+        let game = effects_match(ONE_SHOT, 0.0, Vec::new());
+        assert_eq!(*game.events(), Events::default());
     }
 }

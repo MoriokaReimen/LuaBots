@@ -169,9 +169,122 @@ pub fn explosion_picture(radius: f64) -> usize {
     (((radius - ROBOT_RADIUS) * 5.0 / 48.0) as usize).min(4)
 }
 
+/// The center of a muzzle flash (FR-39).
+///
+/// (`x`, `y`) is the center of the robot that fired, `turret` its turret
+/// angle in radians and `kind` the weapon. Returns the point on the line from
+/// the robot's center along the turret's angle, at distance 34 for the cannon
+/// and 28 for the machine gun: the end of the barrel.
+pub fn flash_center(x: f64, y: f64, turret: f64, kind: BulletKind) -> (f64, f64) {
+    let distance = match kind {
+        BulletKind::Cannon => 34.0,
+        BulletKind::MachineGun => 28.0,
+    };
+    (x + turret.cos() * distance, y + turret.sin() * distance)
+}
+
+/// Whether the muzzle flash of a shot is shown (FR-39).
+///
+/// `frames` is the number of frames simulated so far and `fired_at` the
+/// index of the frame in which the shot was fired. Returns `true` during the
+/// 2 match frames after the shot.
+pub fn flash_shown(frames: u32, fired_at: u32) -> bool {
+    frames.checked_sub(fired_at + 1).is_some_and(|age| age < 2)
+}
+
+/// The picture of `impact.png` used for an impact (FR-40).
+///
+/// `frames` is the number of frames simulated so far and `stopped_at` the
+/// index of the frame in which the bullet stopped. Returns the index of the
+/// picture in the row of four (0 in the first of the 4 match frames after the
+/// bullet stopped, then 1, 2 and 3), or `None` before and after those frames.
+pub fn impact_picture(frames: u32, stopped_at: u32) -> Option<usize> {
+    let age = frames.checked_sub(stopped_at + 1)?;
+    (age < 4).then_some(age as usize)
+}
+
+/// The center of a boost flame (FR-41).
+///
+/// (`x`, `y`) is the center of the boosting robot and `angle` its heading in
+/// radians. Returns the point on the line from the robot's center against
+/// its angle, at distance 36: behind the robot.
+pub fn flame_center(x: f64, y: f64, angle: f64) -> (f64, f64) {
+    (x - angle.cos() * 36.0, y - angle.sin() * 36.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::PI;
+
+    /// Asserts that two points are equal to 6 decimals.
+    fn close((x, y): (f64, f64), (ex, ey): (f64, f64)) {
+        assert!(
+            (x - ex).abs() < 1e-6 && (y - ey).abs() < 1e-6,
+            "({x}, {y}) != ({ex}, {ey})"
+        );
+    }
+
+    #[test]
+    fn fr_39_flash_centers_of_ac_25() {
+        close(
+            flash_center(100.0, 300.0, PI / 2.0, BulletKind::Cannon),
+            (100.0, 334.0),
+        );
+        close(
+            flash_center(100.0, 300.0, 0.0, BulletKind::MachineGun),
+            (128.0, 300.0),
+        );
+    }
+
+    #[test]
+    fn fr_39_flash_center_follows_the_turret_to_the_left_and_up() {
+        close(
+            flash_center(100.0, 300.0, PI, BulletKind::Cannon),
+            (66.0, 300.0),
+        );
+        close(
+            flash_center(100.0, 300.0, 1.5 * PI, BulletKind::MachineGun),
+            (100.0, 272.0),
+        );
+    }
+
+    #[test]
+    fn fr_39_flash_is_shown_for_two_frames_after_the_shot() {
+        assert!(!flash_shown(10, 10));
+        assert!(flash_shown(11, 10));
+        assert!(flash_shown(12, 10));
+        assert!(!flash_shown(13, 10));
+        assert!(!flash_shown(3, 10));
+    }
+
+    #[test]
+    fn fr_40_impact_pictures_of_ac_26() {
+        assert_eq!(impact_picture(11, 10), Some(0));
+        assert_eq!(impact_picture(12, 10), Some(1));
+        assert_eq!(impact_picture(14, 10), Some(3));
+        assert_eq!(impact_picture(15, 10), None);
+        assert_eq!(impact_picture(10, 10), None);
+    }
+
+    #[test]
+    fn fr_40_impact_picture_edges() {
+        assert_eq!(impact_picture(13, 10), Some(2));
+        assert_eq!(impact_picture(1, 0), Some(0));
+        assert_eq!(impact_picture(0, 0), None);
+        assert_eq!(impact_picture(3, 10), None);
+    }
+
+    #[test]
+    fn fr_41_flame_centers_of_ac_27() {
+        close(flame_center(100.0, 300.0, 0.0), (64.0, 300.0));
+        close(flame_center(100.0, 300.0, PI / 2.0), (100.0, 264.0));
+    }
+
+    #[test]
+    fn fr_41_flame_center_of_a_robot_facing_left() {
+        close(flame_center(100.0, 300.0, PI), (136.0, 300.0));
+    }
 
     #[test]
     fn fr_9_native_size_is_unscaled() {
