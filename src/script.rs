@@ -9,7 +9,7 @@ use mlua::{
     Error, Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, Variadic, VmState,
 };
 
-use crate::arena::{FIELD_HEIGHT, FIELD_WIDTH, Obstacle, point_rect_distance};
+use crate::arena::{FIELD_HEIGHT, FIELD_WIDTH, Obstacle, Pack, point_rect_distance};
 use crate::battle::{Bullet, Match, Robot, VIEW_RADIUS, Weapon};
 
 /// The instruction hook runs every this many VM instructions (FR-37).
@@ -305,6 +305,7 @@ fn input_table(lua: &Lua, game: &Match, index: usize) -> mlua::Result<Value> {
         ("self", own_table(lua, me, frame)?),
         ("enemies", enemies_in_view(lua, game, me)?),
         ("obstacles", obstacles_in_view(lua, game, me)?),
+        ("packs", packs_in_view(lua, game, me)?),
         ("bullets", bullets_in_view(lua, game, me)?),
     ];
     record(lua, fields)
@@ -327,6 +328,13 @@ fn obstacles_in_view(lua: &Lua, game: &Match, me: &Robot) -> mlua::Result<Value>
     let seen = |o: &&Obstacle| point_rect_distance(me.x, me.y, o) <= VIEW_RADIUS;
     let obstacles = game.obstacles().iter().filter(seen);
     sequence(lua, obstacles.map(|o| obstacle_table(lua, o)))
+}
+
+/// `input.packs`: the health packs in view (FR-40).
+fn packs_in_view(lua: &Lua, game: &Match, me: &Robot) -> mlua::Result<Value> {
+    let packs = game.packs().iter().filter(|p| in_view(me, p.x, p.y));
+    let fields = |p: &Pack| [("x", Value::Number(p.x)), ("y", Value::Number(p.y))];
+    sequence(lua, packs.map(|p| record(lua, fields(p))))
 }
 
 /// `input.bullets`: the bullets in view (FR-46).
@@ -594,6 +602,7 @@ mod tests {
         use crate::arena::{Arena, RobotStart};
         let start = |x, y, angle| RobotStart { x, y, angle };
         let arena = Arena {
+            packs: Vec::new(),
             obstacles: Vec::new(),
             robots: vec![
                 start(ME.0, ME.1, 0.0),
@@ -912,6 +921,7 @@ mod tests {
         // Robot 2 is on the same line, 20 missile frames (12 a frame) behind.
         let scale = (dx.hypot(dy) + 240.0) / dx.hypot(dy);
         let arena = Arena {
+            packs: Vec::new(),
             obstacles: Vec::new(),
             robots: vec![
                 RobotStart {
@@ -1010,7 +1020,11 @@ mod tests {
         use crate::arena::{Arena, RobotStart};
         let start = |x, angle| RobotStart { x, y: ME.1, angle };
         let robots = vec![start(ME.0, 0.0), start(ME.0 + 300.0, PI)];
-        let arena = Arena { obstacles, robots };
+        let arena = Arena {
+            obstacles,
+            robots,
+            packs: Vec::new(),
+        };
         let mut game = Match::new(vec![bot(IDLE, 1), bot(IDLE, 2)], arena);
         let script = bot(source, 1);
         let mut requests = 0;
@@ -1203,6 +1217,7 @@ mod tests {
             angle: std::f64::consts::PI / 2.0,
         };
         let arena = Arena {
+            packs: Vec::new(),
             obstacles: Vec::new(),
             robots: vec![start(100.0), start(300.0)],
         };
@@ -1258,5 +1273,43 @@ mod tests {
         assert_eq!(value("shield_time"), Value::Number(0.0));
         assert_eq!(value("shield_strength"), Value::Number(40.0));
         assert_eq!(value("shield_wait"), Value::Integer(198));
+    }
+
+    #[test]
+    fn fr_40_input_packs_are_the_packs_in_view_in_order_of_appearance() {
+        use crate::arena::{Arena, Pack, RobotStart};
+        let start = |x| RobotStart {
+            x,
+            y: 300.0,
+            angle: 0.0,
+        };
+        // From robot 1 at (100, 300): exactly 400 away, 401 away, 200 away.
+        let spots = [(500.0, 300.0), (501.0, 300.0), (100.0, 100.0)];
+        let arena = Arena {
+            obstacles: Vec::new(),
+            robots: vec![start(100.0), start(1000.0)],
+            packs: spots.iter().map(|&(x, y)| Pack { x, y }).collect(),
+        };
+        let mut game = Match::new(vec![bot(IDLE, 1), bot(IDLE, 2)], arena);
+        let packs_of = |game: &Match| -> Vec<(f64, f64)> {
+            let lua = Lua::new();
+            let Value::Table(input) = input_table(&lua, game, 0).expect("input") else {
+                panic!("input is a table");
+            };
+            let packs: Table = input.get("packs").expect("packs is an array");
+            let pairs = packs.sequence_values::<Table>();
+            pairs
+                .map(|p| {
+                    let p = p.expect("a pack is a table");
+                    (p.get("x").expect("x"), p.get("y").expect("y"))
+                })
+                .collect()
+        };
+        assert_eq!(packs_of(&game), []);
+        // Frames 0 to 600: the three packs appear in frames 200, 400 and 600.
+        for _ in 0..=600 {
+            game.step();
+        }
+        assert_eq!(packs_of(&game), [(500.0, 300.0), (100.0, 100.0)]);
     }
 }

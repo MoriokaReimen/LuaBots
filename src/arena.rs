@@ -32,13 +32,27 @@ pub struct RobotStart {
     pub angle: f64,
 }
 
-/// Obstacles and robot starts of one match, each in arena order.
+/// Position of one health pack (FR-73, FR-74).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pack {
+    /// Position x.
+    pub x: f64,
+    /// Position y.
+    pub y: f64,
+}
+
+/// Obstacles, robot starts and health pack positions of one match, each in
+/// arena order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Arena {
     /// Obstacles in arena order.
     pub obstacles: Vec<Obstacle>,
     /// Robot starts; index n holds robot n + 1.
     pub robots: Vec<RobotStart>,
+    /// Positions of the health packs: the n-th pack that appears in a match
+    /// uses entry n, and after the last entry the first is used again
+    /// (FR-73, FR-74). Empty for a match without health packs.
+    pub packs: Vec<Pack>,
 }
 
 /// Generates the arena for `seed` and `robot_count` robots (FR-14 to FR-18).
@@ -61,6 +75,12 @@ const OBSTACLE_GAP: f64 = 48.0;
 /// Smallest center distance between two generated robots (FR-17).
 const ROBOT_GAP: f64 = 200.0;
 
+/// Number of health pack positions of a generated arena (FR-73).
+const PACK_POSITIONS: usize = 17;
+/// Smallest distance of a generated pack position to an obstacle and to a
+/// field edge (FR-73).
+const PACK_GAP: f64 = 36.0;
+
 /// One draw of a whole arena; `None` when something found no free place.
 fn try_generate(rng: &mut fastrand::Rng, robot_count: usize) -> Option<Arena> {
     let mut arena = Arena::default();
@@ -81,6 +101,8 @@ fn try_generate(rng: &mut fastrand::Rng, robot_count: usize) -> Option<Arena> {
             .find(|r| robot_fits(r, &arena))?;
         arena.robots.push(robot);
     }
+    // Drawn last, so the obstacles and robots of a seed do not depend on them.
+    arena.packs = random_packs(rng, &arena.obstacles);
     Some(arena)
 }
 
@@ -110,6 +132,29 @@ fn random_robot(rng: &mut fastrand::Rng) -> RobotStart {
         x: f64::from(rng.u32(radius..=FIELD_WIDTH as u32 - radius)),
         y: f64::from(rng.u32(radius..=FIELD_HEIGHT as u32 - radius)),
         angle: rng.f64() * std::f64::consts::TAU,
+    }
+}
+
+/// The health pack positions of a generated arena, in order (FR-73).
+fn random_packs(rng: &mut fastrand::Rng, obstacles: &[Obstacle]) -> Vec<Pack> {
+    (0..PACK_POSITIONS)
+        .map(|_| random_pack(rng, obstacles))
+        .collect()
+}
+
+/// A random health pack position that keeps the FR-73 distances to the field
+/// edges and to `obstacles`.
+fn random_pack(rng: &mut fastrand::Rng, obstacles: &[Obstacle]) -> Pack {
+    // The field size and the gap are whole numbers, so the casts are exact.
+    let gap = PACK_GAP as u32;
+    // Ends: at most 10 obstacles of at most 160 x 160 cannot cover the field.
+    loop {
+        let x = f64::from(rng.u32(gap..=FIELD_WIDTH as u32 - gap));
+        let y = f64::from(rng.u32(gap..=FIELD_HEIGHT as u32 - gap));
+        let clear = |o: &Obstacle| point_rect_distance(x, y, o) >= PACK_GAP;
+        if obstacles.iter().all(clear) {
+            return Pack { x, y };
+        }
     }
 }
 
@@ -358,6 +403,48 @@ mod tests {
                     assert!(
                         (r.x - other.x).hypot(r.y - other.y) >= 200.0,
                         "seed {seed}: {r:?} {other:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ac_109_generated_pack_positions() {
+        for seed in 1..=20 {
+            let arena = generate(seed, 2);
+            assert!(arena.packs.len() >= 3, "seed {seed}: {:?}", arena.packs);
+            for p in &arena.packs[..3] {
+                assert_eq!(p.x.fract(), 0.0, "seed {seed}: {p:?}");
+                assert_eq!(p.y.fract(), 0.0, "seed {seed}: {p:?}");
+                assert!((36.0..=1884.0).contains(&p.x), "seed {seed}: {p:?}");
+                assert!((36.0..=1404.0).contains(&p.y), "seed {seed}: {p:?}");
+                for o in &arena.obstacles {
+                    assert!(
+                        point_rect_distance(p.x, p.y, o) >= 36.0,
+                        "seed {seed}: {p:?} {o:?}"
+                    );
+                }
+            }
+            assert_eq!(generate(seed, 2).packs, arena.packs, "seed {seed}");
+        }
+        assert_ne!(generate(1, 2).packs[..3], generate(2, 2).packs[..3]);
+    }
+
+    #[test]
+    fn fr_73_every_generated_pack_position_keeps_the_rules() {
+        // Not only the first 3: every position a match can use.
+        for seed in 0..30 {
+            let arena = generate(seed, 8);
+            assert!(!arena.packs.is_empty(), "seed {seed}");
+            for p in &arena.packs {
+                assert_eq!((p.x.fract(), p.y.fract()), (0.0, 0.0), "seed {seed}");
+                assert!((36.0..=1884.0).contains(&p.x), "seed {seed}: {p:?}");
+                assert!((36.0..=1404.0).contains(&p.y), "seed {seed}: {p:?}");
+                for o in &arena.obstacles {
+                    assert!(
+                        point_rect_distance(p.x, p.y, o) >= 36.0,
+                        "seed {seed}: {p:?} {o:?}"
                     );
                 }
             }

@@ -1396,3 +1396,46 @@ fn ac_105_input_self_has_the_shield_reserves() {
         &["robot 1: frame 0: 100.0 40.0 0"],
     );
 }
+
+#[test]
+fn ac_106_robot_drives_to_a_pack_and_is_healed() {
+    let (stdout, stderr, code) = sim("pack.layout", &["pack-runner.lua", "cannon-150.lua"]);
+    assert_eq!(
+        (stderr.as_str(), code),
+        ("robot 1: 90\n", 0),
+        "stdout: {stdout}"
+    );
+    let found: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.starts_with("robot 1"))
+        .collect();
+    assert_eq!(
+        found,
+        ["robot 1: hp=100 x=165.00 y=300.00 angle=0.00"],
+        "stdout: {stdout}"
+    );
+}
+
+#[test]
+fn ac_107_packs_appear_every_200_frames_up_to_three() {
+    check_stderr(
+        "packs.layout",
+        &["pack-probe.lua", "idle.lua"],
+        &[
+            "robot 1: 199 0",
+            "robot 1: 200 1 300 100",
+            "robot 1: 400 2 300 200",
+            "robot 1: 600 3 300 400",
+            "robot 1: 800 3 300 400",
+        ],
+    );
+}
+
+#[test]
+fn ac_108_invalid_pack_line() {
+    check_error(
+        "bad-pack.layout",
+        &["idle.lua", "idle.lua"],
+        &format!("{}:3: invalid layout line", fx("bad-pack.layout")),
+    );
+}

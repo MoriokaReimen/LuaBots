@@ -3,7 +3,7 @@ type: Requirement
 title: Battle
 description: Run one match between 2 to 16 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T23:50:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T23:58:00Z" }
 ---
 
 # Battle
@@ -39,7 +39,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 ### Arena
 - FR-10: The field is 1920 wide and 1440 high. The origin is the top-left corner, x grows to the right and y grows downward. Angles are radians; 0 points to +x and positive angles turn toward +y (clockwise on screen). A robot's angle is always kept in the range 0 ≤ angle < 2π.
 - FR-11: A robot is a circle of radius 24. An obstacle is an axis-aligned rectangle given by its top-left corner, width and height. A bullet is a point.
-- FR-12: With `--layout <FILE>`, the arena comes from the file. Each line is `robot <x> <y> <angle>` or `obstacle <x> <y> <width> <height>`, with decimal numbers separated by spaces or tabs. Blank lines and lines starting with `#` are ignored; leading and trailing whitespace and a carriage return at the end of a line are ignored. The n-th `robot` line gives the start position and angle of robot n. Positions are used as given, without any check for overlaps.
+- FR-12: With `--layout <FILE>`, the arena comes from the file. Each line is `robot <x> <y> <angle>`, `obstacle <x> <y> <width> <height>` or `pack <x> <y>` (FR-74), with decimal numbers separated by spaces or tabs. Blank lines and lines starting with `#` are ignored; leading and trailing whitespace and a carriage return at the end of a line are ignored. The n-th `robot` line gives the start position and angle of robot n. Positions are used as given, without any check for overlaps.
 - FR-13: A layout file that cannot be read gives `error: <path>: cannot read file`. Any other line gives `error: <path>:<line number>: invalid layout line` (line numbers start at 1; the first bad line is reported). A robot line count that differs from the number of Lua files gives `error: <path>: expected <n> robot lines, found <m>`. All three follow contract C-2 and are checked before the Lua files are loaded.
 - FR-14: Without `--layout`, the arena is generated from the seed: the same seed and the same number of robots always give the same arena.
 - FR-15: A generated arena has 5 to 10 obstacles. Each obstacle has integer `x`, `y`, `width` and `height`, with width and height from 40 to 160.
@@ -49,8 +49,8 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 
 ### Frames
 - FR-19: A match runs in frames of 0.05 seconds, numbered from 0. Every frame does these steps in order:
-  1. Build the `input` of every living robot from the state at the start of the frame, then call each robot's `update` in ascending ID order.
-  2. For each living robot in ascending ID order: turn, turn the turret (FR-50 to FR-52), then move (FR-20 to FR-24).
+  1. Let a health pack appear when one is due (FR-72). Then build the `input` of every living robot from the state at the start of the frame, then call each robot's `update` in ascending ID order.
+  2. For each living robot in ascending ID order: turn, turn the turret (FR-50 to FR-52), then move (FR-20 to FR-24). Then the health packs are picked up (FR-75).
   3. For each living robot in ascending ID order: fire the cannon, then the machine gun, then a missile (FR-25 to FR-29, FR-57), then strike (FR-62 to FR-64).
   4. Move every bullet, oldest first, and find what it hits (FR-30 to FR-31). A missile first turns toward its target (FR-58).
   5. Apply all damage of the frame at once, then remove every robot whose HP is 0 or less (FR-32).
@@ -107,6 +107,13 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-63: After a strike in frame f the strike is next ready in frame f + 40, whether it hit a robot or not. A request while the strike is not ready does nothing.
 - FR-64: A shield does not reduce the damage of a strike.
 
+### Health packs
+- FR-72: A health pack is due at the start of every frame whose number is a multiple of 200, except frame 0 (frames 200, 400, 600, ...). It appears unless 3 packs are on the field at that moment; then none appears in that frame.
+- FR-73: In a generated arena (FR-14), the position of each pack is chosen from the match seed: integer coordinates with 36 ≤ x ≤ 1884 and 36 ≤ y ≤ 1404, at a distance of at least 36 from every obstacle (measured from the pack's position to the nearest point of the rectangle). The same seed and the same number of robots always give the same positions in the same order, whatever the robots do. A generated arena has 17 such positions, one for each frame in which a pack can be due, and the n-th pack that appears uses position n. A pack may appear where a robot or another pack is.
+- FR-74: With `--layout`, the packs appear at the positions of the layout's `pack <x> <y>` lines: the n-th pack that appears in the match uses line n, and after the last line the first line is used again. A frame in which no pack appears (FR-72) uses up no line. A layout without `pack` lines gives a match without health packs.
+- FR-75: After the moves of step 2, each pack, in the order in which the packs appeared, is picked up by the living robot with the lowest ID whose center is at most 36 from the pack's position. The pack is removed, and the robot's HP grows by 30, up to 100. A robot with 100 HP picks a pack up too. The damage of the frame (step 5) is applied after that.
+- FR-76: A pack stays on the field until it is picked up. Bullets and robots pass over it; it stops nothing.
+
 ### Bullets
 - FR-30: In each frame, including the frame in which it was fired, a bullet travels the straight segment from its position to its position plus one frame of velocity. It stops at the first thing on that segment: a living robot other than its owner (the segment touches the robot's circle, at the robot's position after step 2) or an obstacle (the segment touches the rectangle). If a robot and an obstacle are equally near, the obstacle counts. A bullet that hits a robot deals its damage; a bullet that hits anything is removed. Obstacles are never damaged.
 - FR-31: A bullet that hit nothing and whose new position is outside the field (x < 0, x > 1920, y < 0 or y > 1440) is removed.
@@ -136,6 +143,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
   | `self` | the robot itself: `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `boost_left` (the boost reserve in frames), `cannon`, `machine_gun` and `missile` (each `{ ammo = <shots left>, wait = <frames until ready> }`, where `wait` is 0 when the weapon is ready in this frame), `melee` (`{ wait = <frames until the next strike is ready> }`, FR-63), `shield` (boolean, FR-53), `shield_time` (the time reserve in frames), `shield_strength` (the strength) and `shield_wait` (frames until the shield is available, 0 when it is available in this frame; FR-69 to FR-71) |
   | `enemies` | array of the other living robots in view, in ascending ID order; each has `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `shield` (boolean, FR-53) |
   | `obstacles` | array of the obstacles in view, in arena order; each has `x`, `y`, `width`, `height` |
+  | `packs` | array of the health packs in view (the pack's position is at most 400 from the robot's center), in the order in which they appeared; each has `x`, `y` |
   | `bullets` | array of the bullets in view, oldest first, including the robot's own; each has `x`, `y`, `vx`, `vy`, `type` (`"cannon"`, `"machine_gun"` or `"missile"`) and `owner` (ID of the robot that fired it) |
 
   `id`, `hp`, `ammo`, `wait`, `shield_wait`, `frame` and `owner` are integers.
@@ -332,6 +340,11 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-103 (FR-70): Given `duel.layout`, `shield-recover-probe.lua`, `idle.lua`, then stderr is the two lines `robot 1: 50.0` and `robot 1: 70.0` (the time reserve in frame 50 and in frame 90).
 - AC-104 (FR-69, FR-70): Given `face-off.layout`, `cannon-once.lua`, `shield-strength-probe.lua`, then stderr is the two lines `robot 2: 20.0` and `robot 2: 30.0` (the strength in frame 20 and in frame 70) and the `robot 2` line is `robot 2: hp=100 x=500.00 y=300.00 angle=3.14`.
 - AC-105 (FR-40): Given `duel.layout`, `shield-self-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: 100.0 40.0 0`.
+- AC-106 (FR-72, FR-74, FR-75): Given `pack.layout`, `pack-runner.lua`, `cannon-150.lua`, then stderr is `robot 1: 90` (the robot's HP in frame 213, after two shells and one pack) and the `robot 1` line is `robot 1: hp=100 x=165.00 y=300.00 angle=0.00`.
+- AC-107 (FR-72, FR-74, FR-40): Given `packs.layout`, `pack-probe.lua`, `idle.lua`, then stderr is the five lines `robot 1: 199 0`, `robot 1: 200 1 300 100`, `robot 1: 400 2 300 200`, `robot 1: 600 3 300 400` and `robot 1: 800 3 300 400` (the frame, the number of packs in view and the position of the last of them).
+- AC-108 (FR-13, FR-74): Given `bad-pack.layout`, `idle.lua`, `idle.lua`, then stdout is empty, stderr is `error: <path of bad-pack.layout>:3: invalid layout line` and the exit code is 1.
+- AC-109 (FR-73): For each seed from 1 to 20 and 2 robots, the first 3 pack positions of the generated arena have integer coordinates with 36 ≤ x ≤ 1884 and 36 ≤ y ≤ 1404 and are at least 36 from every obstacle of that arena; asking twice gives the same positions; and the positions of seed 1 differ from those of seed 2 (unit test).
+- AC-110 (FR-75): The pick-up function gives, for a pack at (200, 300): robot 2 when robot 2 is at (236, 300) and robot 3 at (200, 300); no robot when the only robot is at (236.01, 300); no robot when the only robot in reach is destroyed. A robot with 80 HP that picks a pack up has 100 HP, and one with 60 HP has 90 (unit test).
 
 ## Out of Scope
 - A window or any graphics (see [Game window](../game-window/requirement.md)).
@@ -339,6 +352,7 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - Teams: every robot is hostile to every other robot.
 - Checking a layout file for overlapping robots or obstacles.
 - Damage from collisions, and destructible obstacles.
+- Health packs that disappear after a time, and packs in the report of FR-3.
 - Reloading a magazine before it is empty.
 - Choosing a missile's target, and blast damage around a missile that hits a robot.
 - Reloading a shield before its time reserve or its strength is used up.

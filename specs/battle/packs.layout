@@ -1,0 +1,6 @@
+robot 100 300 0
+robot 500 300 0
+pack 300 100
+pack 300 200
+pack 300 400
+pack 300 500
