@@ -1,5 +1,6 @@
 //! Integration tests for `specs/game-window/requirement.md`: AC-6, AC-16 and
-//! the `luabots-sim` half of AC-22.
+//! the `luabots-sim` half of AC-22 (the template against the fifteen
+//! built-in enemies).
 //!
 //! Every `luabots` case ends before a window opens. The other ACs are manual
 //! or covered by the unit tests in `src/hud.rs` and `src/script.rs`.
@@ -60,17 +61,19 @@ fn fr_1_file_arguments_after_a_seed_are_a_usage_error() {
 }
 
 #[test]
-fn ac_22_template_runs_a_match_against_the_built_in_enemies() {
-    let (_, stderr, code) = run_exe(
-        env!("CARGO_BIN_EXE_luabots-sim"),
-        &[
-            "--seed",
-            "1",
-            "bots/template.lua",
-            "bots/hunter.lua",
-            "bots/patrol.lua",
-            "bots/sitting-duck.lua",
-        ],
-    );
+fn ac_22_template_runs_a_match_against_the_fifteen_built_in_enemies() {
+    let enemies = [
+        "bots/hunter.lua",
+        "bots/patrol.lua",
+        "bots/sitting-duck.lua",
+        "bots/ace.lua",
+        "bots/combat.lua",
+    ];
+    let mut args = vec!["--seed", "1", "bots/template.lua"];
+    for _ in 0..3 {
+        args.extend(enemies);
+    }
+    assert_eq!(args.len(), 18);
+    let (_, stderr, code) = run_exe(env!("CARGO_BIN_EXE_luabots-sim"), &args);
     assert_eq!((stderr.as_str(), code), ("", 0));
 }

@@ -32,14 +32,22 @@ const BANNER_SIZE: u16 = 96;
 /// File name and built-in Lua code of each robot in ID order (FR-29). The
 /// first entry is the player's template; a match uses the editor's code
 /// instead.
-const BOTS: [(&str, &str); 4] = [
-    (editor::FILE_NAME, editor::TEMPLATE),
+const BOTS: [(&str, &str); 16] = {
+    let [a, b, c, d, e] = ENEMIES;
+    let player = (editor::FILE_NAME, editor::TEMPLATE);
+    [player, a, b, c, d, e, a, b, c, d, e, a, b, c, d, e]
+};
+
+/// The five enemy files, which the fifteen enemies use in turn (FR-29).
+const ENEMIES: [(&str, &str); 5] = [
     ("hunter.lua", include_str!("../bots/hunter.lua")),
     ("patrol.lua", include_str!("../bots/patrol.lua")),
     ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
+    ("ace.lua", include_str!("../bots/ace.lua")),
+    ("combat.lua", include_str!("../bots/combat.lua")),
 ];
 
-/// Opens the game window: write a robot in Lua and fight three built-in robots.
+/// Opens the game window: write a robot in Lua and fight fifteen built-in robots.
 #[derive(Parser)]
 struct Args {
     /// Seed of the generated arena and of `math.random` (default: the clock).
@@ -763,6 +771,51 @@ fn draw_texts(game: &Match, seed: u64, view: &View) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The file names of FR-29 in ID order.
+    fn expected_names() -> Vec<&'static str> {
+        let enemies = [
+            "hunter.lua",
+            "patrol.lua",
+            "sitting-duck.lua",
+            "ace.lua",
+            "combat.lua",
+        ];
+        let mut names = vec!["player.lua"];
+        names.extend(enemies.iter().cycle().take(15));
+        names
+    }
+
+    #[test]
+    fn ac_38_built_in_robots_are_16() {
+        assert_eq!(BOTS.len(), 16);
+    }
+
+    #[test]
+    fn ac_38_built_in_file_names_in_id_order() {
+        let names: Vec<&str> = BOTS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, expected_names());
+    }
+
+    #[test]
+    fn fr_29_each_enemy_has_the_code_of_its_file() {
+        let codes = [
+            include_str!("../bots/hunter.lua"),
+            include_str!("../bots/patrol.lua"),
+            include_str!("../bots/sitting-duck.lua"),
+            include_str!("../bots/ace.lua"),
+            include_str!("../bots/combat.lua"),
+        ];
+        assert_eq!(BOTS.len(), 16);
+        for (index, (name, code)) in BOTS.iter().enumerate().skip(1) {
+            assert_eq!(
+                *code,
+                codes[(index - 1) % 5],
+                "robot {} ({name})",
+                index + 1
+            );
+        }
+    }
 
     #[test]
     fn fr_14_bar_is_above_the_robot_inside_the_field() {
