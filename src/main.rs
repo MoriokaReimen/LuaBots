@@ -266,6 +266,9 @@ struct Playing {
     /// The impacts still shown, each with the index of the frame in which
     /// the bullet stopped (FR-40).
     impacts: Vec<(u32, Impact)>,
+    /// The distance each robot has walked in this match, in the order of
+    /// the match's robots (FR-49).
+    walked: Vec<f64>,
 }
 
 impl Playing {
@@ -287,6 +290,7 @@ impl Playing {
             ticks_after_end: 0,
             shots: Vec::new(),
             impacts: Vec::new(),
+            walked: vec![0.0; BOTS.len()],
         })
     }
 
@@ -300,13 +304,22 @@ impl Playing {
             if ended {
                 self.ticks_after_end = self.ticks_after_end.saturating_add(1);
             }
+            let before = self.centers();
             for line in self.game.step() {
                 eprintln!("{line}");
             }
+            let after = self.centers();
+            hud::add_walked(&mut self.walked, &before, &after);
             if !ended {
                 self.collect_events();
             }
         }
+    }
+
+    /// The centers of the robots, in the order of the match's robots.
+    fn centers(&self) -> Vec<(f64, f64)> {
+        let robots = self.game.robots().iter();
+        robots.map(|robot| (robot.x, robot.y)).collect()
     }
 
     /// Remembers the shots and impacts of the frame just simulated and
@@ -583,8 +596,10 @@ fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
     let game = &playing.game;
     let frames = playing.ticks();
     draw_flames(game, &sprites.flame, view);
-    for robot in game.robots().iter().filter(|robot| robot.is_alive()) {
-        draw_robot(robot, sprites, view);
+    for (robot, walked) in game.robots().iter().zip(&playing.walked) {
+        if robot.is_alive() {
+            draw_robot(robot, *walked, sprites, view);
+        }
     }
     draw_flashes(playing, &sprites.flash, view);
     for robot in game.robots() {
@@ -660,8 +675,9 @@ fn draw_flashes(playing: &Playing, texture: &Picture, view: &View) {
 }
 
 /// Draws a living robot: hull and turret sprites, ID and HP bar (FR-13,
-/// FR-14).
-fn draw_robot(robot: &Robot, sprites: &Sprites, view: &View) {
+/// FR-14). `walked` is the distance it has walked in this match; it picks
+/// the hull's walking picture (FR-49).
+fn draw_robot(robot: &Robot, walked: f64, sprites: &Sprites, view: &View) {
     let (x, y) = view.point(robot.x, robot.y);
     let radius = view.len(ROBOT_RADIUS);
     let (hull, turret) = if robot.id == 1 {
@@ -670,7 +686,8 @@ fn draw_robot(robot: &Robot, sprites: &Sprites, view: &View) {
         (&sprites.enemy, &sprites.turret_enemy)
     };
     let side = ROBOT_RADIUS * 2.0;
-    view.sprite(hull, robot.x, robot.y, side, (None, robot.angle as f32));
+    let step = Some(hud::walk_picture(walked));
+    view.sprite(hull, robot.x, robot.y, side, (step, robot.angle as f32));
     view.sprite(turret, robot.x, robot.y, side, (None, robot.turret as f32));
     let id = robot.id.to_string();
     shadowed_text(

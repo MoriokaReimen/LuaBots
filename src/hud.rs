@@ -172,6 +172,28 @@ pub fn explosion_picture(radius: f64) -> usize {
     (((radius - ROBOT_RADIUS) * 5.0 / 48.0) as usize).min(4)
 }
 
+/// The picture of a hull file used for a walking robot (FR-49).
+///
+/// `distance` is the distance the robot has walked in this match, in field
+/// units (never negative). Returns the index of the picture in the row of
+/// eight: `floor(distance / 6) mod 8`.
+pub fn walk_picture(distance: f64) -> usize {
+    (distance / 6.0) as usize % 8
+}
+
+/// Adds the distance each robot walked in one simulated frame (FR-49).
+///
+/// `walked` holds the distance walked so far by each robot, `before` and
+/// `after` the centers of the same robots, in the same order, before and
+/// after the frame. Each entry of `walked` grows by the straight distance
+/// between its two centers; entries without both centers are left as they
+/// are.
+pub fn add_walked(walked: &mut [f64], before: &[(f64, f64)], after: &[(f64, f64)]) {
+    for (sum, (from, to)) in walked.iter_mut().zip(before.iter().zip(after)) {
+        *sum += (to.0 - from.0).hypot(to.1 - from.1);
+    }
+}
+
 /// The center of a muzzle flash (FR-39).
 ///
 /// (`x`, `y`) is the center of the robot that fired, `turret` its turret
@@ -468,6 +490,40 @@ mod tests {
         assert_eq!(explosion_picture(48.0), 2);
         assert_eq!(explosion_picture(67.2), 4);
         assert_eq!(explosion_picture(72.0), 4);
+    }
+
+    #[test]
+    fn fr_49_add_walked_sums_the_straight_distance_of_each_robot() {
+        let mut walked = [1.0, 2.0];
+        let before = [(0.0, 0.0), (5.0, 5.0)];
+        add_walked(&mut walked, &before, &[(3.0, 4.0), (5.0, 5.0)]);
+        assert_eq!(walked, [6.0, 2.0]);
+    }
+
+    #[test]
+    fn ac_35_walk_picture_of_a_robot_that_has_not_moved_is_0() {
+        assert_eq!(walk_picture(0.0), 0);
+    }
+
+    #[test]
+    fn ac_35_walk_picture_changes_every_6_field_units() {
+        assert_eq!(walk_picture(5.9), 0);
+        assert_eq!(walk_picture(6.0), 1);
+        assert_eq!(walk_picture(47.9), 7);
+    }
+
+    #[test]
+    fn ac_35_walk_picture_starts_again_after_8_pictures() {
+        assert_eq!(walk_picture(48.0), 0);
+        assert_eq!(walk_picture(60.0), 2);
+    }
+
+    #[test]
+    fn fr_49_walk_picture_keeps_cycling_over_a_long_distance() {
+        // floor(4805.9 / 6) = 800 = 8 × 100, and 4806 is one picture further.
+        assert_eq!(walk_picture(4805.9), 0);
+        assert_eq!(walk_picture(4806.0), 1);
+        assert_eq!(walk_picture(4847.9), 7);
     }
 
     #[test]
