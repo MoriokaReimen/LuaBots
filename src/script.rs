@@ -48,6 +48,9 @@ pub struct Command {
     pub throttle: f64,
     /// Turn rate, −100 to 100.
     pub turn: f64,
+    /// Target angle of the turret in degrees, 0 ≤ aim < 360; `None` means
+    /// the robot's own angle after its turn of the frame (FR-51).
+    pub aim: Option<f64>,
 }
 
 /// The loaded Lua script of one robot, in its own sandboxed Lua state.
@@ -246,6 +249,7 @@ fn read_command(value: &Value) -> Command {
         boost: flag("boost"),
         throttle: clamp_number(number("throttle"), 0.0, 100.0),
         turn: clamp_number(number("turn"), -100.0, 100.0),
+        aim: aim_target(number("aim")),
     }
 }
 
@@ -308,8 +312,9 @@ fn sequence(lua: &Lua, items: impl Iterator<Item = mlua::Result<Value>>) -> mlua
     lua.create_sequence_from(items).map(Value::Table)
 }
 
-/// The keys every robot shows: `id`, `x`, `y`, `vx`, `vy`, `angle`, `hp`.
-fn robot_fields(robot: &Robot) -> [(&'static str, Value); 7] {
+/// The keys every robot shows: `id`, `x`, `y`, `vx`, `vy`, `angle`,
+/// `turret`, `hp`.
+fn robot_fields(robot: &Robot) -> [(&'static str, Value); 8] {
     [
         ("id", Value::Integer(robot.id.into())),
         ("x", Value::Number(robot.x)),
@@ -317,6 +322,7 @@ fn robot_fields(robot: &Robot) -> [(&'static str, Value); 7] {
         ("vx", Value::Number(robot.vx)),
         ("vy", Value::Number(robot.vy)),
         ("angle", Value::Number(robot.angle)),
+        ("turret", Value::Number(turret_degrees(robot.turret))),
         ("hp", Value::Integer(robot.hp.into())),
     ]
 }
@@ -417,6 +423,28 @@ pub fn clamp_number(value: Option<f64>, min: f64, max: f64) -> f64 {
         Some(v) if !v.is_nan() => v.clamp(min, max),
         _ => 0.0,
     }
+}
+
+/// Turns the `aim` key of the `update` result into the turret's target (FR-51).
+///
+/// `value` is `None` when the key is missing or is not a Lua number. Returns
+/// the angle in degrees taken modulo 360 (0 ≤ result < 360, so 450 and −270
+/// both give 90), or `None` when `value` is `None`, NaN or infinite; `None`
+/// stands for the robot's own angle.
+pub fn aim_target(value: Option<f64>) -> Option<f64> {
+    let degrees = value.filter(|v| v.is_finite())?.rem_euclid(360.0);
+    // A tiny negative angle rounds up to exactly 360.
+    Some(if degrees < 360.0 { degrees } else { 0.0 })
+}
+
+/// The turret's angle as scripts see it in `turret` (FR-40).
+///
+/// `radians` is the angle in the range 0 ≤ angle < 2π. Returns it in degrees
+/// in the range 0 ≤ result < 360.
+pub fn turret_degrees(radians: f64) -> f64 {
+    let degrees = radians.to_degrees();
+    // An angle just below 2π may round up to exactly 360.
+    if degrees < 360.0 { degrees } else { 0.0 }
 }
 
 #[cfg(test)]
@@ -536,5 +564,104 @@ mod tests {
         assert_eq!(clamp_number(Some(-250.0), -100.0, 100.0), -100.0);
         assert_eq!(clamp_number(Some(f64::INFINITY), -100.0, 100.0), 100.0);
         assert_eq!(clamp_number(Some(42.5), 0.0, 100.0), 42.5);
+    }
+
+    #[test]
+    fn fr_51_aim_is_taken_modulo_360() {
+        assert_eq!(aim_target(Some(90.0)), Some(90.0));
+        assert_eq!(aim_target(Some(450.0)), Some(90.0));
+        assert_eq!(aim_target(Some(-270.0)), Some(90.0));
+        assert_eq!(aim_target(Some(-90.0)), Some(270.0));
+        assert_eq!(aim_target(Some(0.0)), Some(0.0));
+        assert_eq!(aim_target(Some(360.0)), Some(0.0));
+        assert_eq!(aim_target(Some(-720.0)), Some(0.0));
+        assert_eq!(aim_target(Some(359.5)), Some(359.5));
+    }
+
+    #[test]
+    fn fr_51_tiny_negative_aim_stays_below_360() {
+        let aim = aim_target(Some(-1e-20)).expect("finite aim");
+        assert!((0.0..360.0).contains(&aim), "{aim}");
+    }
+
+    #[test]
+    fn fr_51_missing_nan_or_infinite_aim_is_no_target() {
+        assert_eq!(aim_target(None), None);
+        assert_eq!(aim_target(Some(f64::NAN)), None);
+        assert_eq!(aim_target(Some(f64::INFINITY)), None);
+        assert_eq!(aim_target(Some(f64::NEG_INFINITY)), None);
+    }
+
+    /// `aim` of the command read from what the Lua expression `result` gives.
+    fn aim_of(result: &str) -> Option<f64> {
+        // Kept alive: the value belongs to this Lua state.
+        let lua = Lua::new();
+        let value: Value = lua
+            .load(format!("return {result}"))
+            .eval()
+            .expect("expression runs");
+        read_command(&value).aim
+    }
+
+    #[test]
+    fn fr_39_aim_key_is_read_from_the_result() {
+        assert_eq!(aim_of("{ aim = 90 }"), Some(90.0));
+        assert_eq!(aim_of("{ aim = 22.5 }"), Some(22.5));
+        assert_eq!(aim_of("{ aim = 450 }"), Some(90.0));
+        assert_eq!(aim_of("{ aim = -270 }"), Some(90.0));
+        assert_eq!(aim_of("{ aim = 0 }"), Some(0.0));
+    }
+
+    #[test]
+    fn fr_51_aim_that_is_not_a_finite_number_is_no_target() {
+        assert_eq!(aim_of("{}"), None);
+        assert_eq!(aim_of("{ aim = '90' }"), None);
+        assert_eq!(aim_of("{ aim = true }"), None);
+        assert_eq!(aim_of("{ aim = 0 / 0 }"), None);
+        assert_eq!(aim_of("{ aim = math.huge }"), None);
+        assert_eq!(aim_of("{ aim = -math.huge }"), None);
+        assert_eq!(aim_of("90"), None);
+    }
+
+    #[test]
+    fn fr_40_turret_is_given_in_degrees() {
+        use std::f64::consts::{PI, TAU};
+        assert_eq!(turret_degrees(0.0), 0.0);
+        assert!((turret_degrees(PI / 2.0) - 90.0).abs() < 1e-9);
+        assert!((turret_degrees(PI / 10.0) - 18.0).abs() < 1e-9);
+        assert!((turret_degrees(3.0 * PI / 2.0) - 270.0).abs() < 1e-9);
+        let top = turret_degrees(TAU.next_down());
+        assert!((0.0..360.0).contains(&top), "{top}");
+    }
+
+    #[test]
+    fn fr_40_input_has_turret_of_self_and_enemies() {
+        use crate::arena::{Arena, RobotStart};
+        let script = || {
+            Script::from_source("idle.lua", "function update() return {} end", 0, 1)
+                .expect("script loads")
+        };
+        let start = |x| RobotStart {
+            x,
+            y: 300.0,
+            angle: std::f64::consts::PI / 2.0,
+        };
+        let arena = Arena {
+            obstacles: Vec::new(),
+            robots: vec![start(100.0), start(300.0)],
+        };
+        let game = Match::new(vec![script(), script()], arena);
+        let lua = Lua::new();
+        let Value::Table(input) = input_table(&lua, &game, 0).expect("input") else {
+            panic!("input is a table");
+        };
+        let own: Table = input.get("self").expect("self");
+        let enemies: Table = input.get("enemies").expect("enemies");
+        let enemy: Table = enemies.get(1).expect("one enemy");
+        for (name, table) in [("self", own), ("enemy", enemy)] {
+            let turret: Option<f64> = table.get("turret").expect("turret is a number or nil");
+            let turret = turret.unwrap_or_else(|| panic!("{name} has no turret"));
+            assert!((turret - 90.0).abs() < 1e-9, "{name}: {turret}");
+        }
     }
 }

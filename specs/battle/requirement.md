@@ -3,7 +3,7 @@ type: Requirement
 title: Battle
 description: Run one match between 2 to 8 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-18T23:30:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T12:00:00Z" }
 ---
 
 # Battle
@@ -50,7 +50,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 ### Frames
 - FR-19: A match runs in frames of 0.05 seconds, numbered from 0. Every frame does these steps in order:
   1. Build the `input` of every living robot from the state at the start of the frame, then call each robot's `update` in ascending ID order.
-  2. For each living robot in ascending ID order: turn, then move (FR-20 to FR-24).
+  2. For each living robot in ascending ID order: turn, turn the turret (FR-50 to FR-52), then move (FR-20 to FR-24).
   3. For each living robot in ascending ID order: fire the cannon, then the machine gun (FR-25 to FR-29).
   4. Move every bullet, oldest first, and find what it hits (FR-30 to FR-31).
   5. Apply all damage of the frame at once, then remove every robot whose HP is 0 or less (FR-32).
@@ -63,8 +63,13 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-23: While `boost` is `true` and boost is available, the speed of FR-21 is multiplied by 3 and the boost reserve goes down by 1 per frame. The reserve starts at 100 frames. In every frame in which the robot does not boost, the reserve grows by 0.5, up to 100.
 - FR-24: When the reserve reaches 0, boost is unavailable until the reserve is back at 100.
 
+### Turret
+- FR-50: Each robot has a turret that carries both weapons. The turret has its own angle on the field, measured as in FR-10 and kept in the range 0 ≤ angle < 2π. It starts equal to the robot's start angle.
+- FR-51: The turret's target angle in a frame is the output key `aim` (FR-39): a field angle in degrees, where 0 points to +x and positive angles turn toward +y, as in FR-10. Any finite number is allowed and is taken modulo 360, so `450` and `-270` both mean 90 degrees. When `aim` is missing, is not a Lua number, or is NaN or infinite, the target is the robot's own angle after its turn of that frame, so a robot that never sets `aim` always has its turret pointing straight ahead.
+- FR-52: In each frame the turret turns toward its target by the shorter way, at most π/10 radians (18 degrees). When the difference is at most π/10, the turret's angle becomes the target. When the target is exactly opposite (a difference of π), the turret turns toward +y (clockwise on screen). The turret's angle does not change when the robot's body turns.
+
 ### Weapons
-- FR-25: A weapon fires in a frame when its output key (`cannon` or `machine_gun`) is `true` and the weapon is ready. A new bullet starts at the robot's center (after the move of that frame) and flies along the robot's angle. A request while the weapon is not ready does nothing. Both weapons can fire in the same frame; they do not share timers.
+- FR-25: A weapon fires in a frame when its output key (`cannon` or `machine_gun`) is `true` and the weapon is ready. A new bullet starts at the robot's center (after the move of that frame) and flies along the turret's angle (after the turret's turn of that frame). A request while the weapon is not ready does nothing. Both weapons can fire in the same frame; they do not share timers.
 
   | | cannon | machine_gun |
   |---|---|---|
@@ -94,7 +99,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-49: The limits of FR-37 and FR-38 also count what runs inside a coroutine. `coroutine.resume` returns a limit error instead of raising it, but the instruction count is not reset, so a script that goes on after that is stopped again within the next 1,000 instructions and the call of `update` ends with the error of FR-37. Each call of `coroutine.create` or `coroutine.wrap` counts as 1,000 instructions, so a script cannot run uncounted code in many short coroutines.
 
 ### Output of `update`
-- FR-39: `update` returns a table with the optional keys `cannon`, `machine_gun`, `boost` (booleans, default `false`), `throttle` and `turn` (numbers, default 0). A boolean key counts as `true` only when its value is the boolean `true`. A number key with a value that is not a Lua number, or is NaN (not a number), counts as 0. `throttle` is limited to 0 to 100 and `turn` to −100 to 100. A return value that is not a table counts as an empty table.
+- FR-39: `update` returns a table with the optional keys `cannon`, `machine_gun`, `boost` (booleans, default `false`), `throttle` and `turn` (numbers, default 0), and `aim` (FR-51). A boolean key counts as `true` only when its value is the boolean `true`. A number key with a value that is not a Lua number, or is NaN (not a number), counts as 0. `throttle` is limited to 0 to 100 and `turn` to −100 to 100. A return value that is not a table counts as an empty table.
 
 ### Input of `update`
 - FR-40: `update(input)` receives a new table every frame; changing it has no effect on the match. Its content:
@@ -104,12 +109,13 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
   | `frame` | index of the current frame (integer) |
   | `field` | `{ width = 1920, height = 1440 }` |
   | `view_radius` | `400` |
-  | `self` | the robot itself: `id`, `x`, `y`, `vx`, `vy`, `angle`, `hp`, `boost_left` (the boost reserve in frames), `cannon` and `machine_gun` (each `{ ammo = <shots left>, wait = <frames until ready> }`, where `wait` is 0 when the weapon is ready in this frame) |
-  | `enemies` | array of the other living robots in view, in ascending ID order; each has `id`, `x`, `y`, `vx`, `vy`, `angle`, `hp` |
+  | `self` | the robot itself: `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp`, `boost_left` (the boost reserve in frames), `cannon` and `machine_gun` (each `{ ammo = <shots left>, wait = <frames until ready> }`, where `wait` is 0 when the weapon is ready in this frame) |
+  | `enemies` | array of the other living robots in view, in ascending ID order; each has `id`, `x`, `y`, `vx`, `vy`, `angle`, `turret`, `hp` |
   | `obstacles` | array of the obstacles in view, in arena order; each has `x`, `y`, `width`, `height` |
   | `bullets` | array of the bullets in view, oldest first, including the robot's own; each has `x`, `y`, `vx`, `vy`, `type` (`"cannon"` or `"machine_gun"`) and `owner` (ID of the robot that fired it) |
 
   `id`, `hp`, `ammo`, `wait`, `frame` and `owner` are integers.
+  `angle` is the robot's angle in radians. `turret` is the turret's angle (FR-50) in degrees, 0 ≤ `turret` < 360, the unit of `aim`.
   `vx` and `vy` of a robot are its position change in the previous frame divided by 0.05 (0 in frame 0). `vx` and `vy` of a bullet are its velocity in units per second.
 - FR-44: An enemy is in view when the distance between the two robot centers is at most 400.
 - FR-45: An obstacle is in view when the distance from the robot's center to the nearest point of the rectangle is at most 400.
@@ -121,7 +127,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-43: When 3600 frames have been simulated and two or more robots are alive, the match ends. If one living robot has more HP than every other, the result is `result: win <id>`. Otherwise it is `result: draw <ids>`, with the IDs of the living robots that share the highest HP, ascending and separated by single spaces.
 
 ### Sample bots
-- FR-47: The repository has sample bots `bots/hunter.lua`, `bots/patrol.lua` and `bots/sitting-duck.lua` that load and run a match without any error.
+- FR-47: The repository has sample bots `bots/hunter.lua`, `bots/patrol.lua` and `bots/sitting-duck.lua` that load and run a match without any error. `hunter.lua` aims its turret at the nearest enemy in view with `aim` and fires when the turret points at it.
 
 ## Acceptance Criteria
 Unless an AC says otherwise: the command is `luabots-sim --layout <layout> <Lua files in the given order>`, the exit code is 0, and stderr is empty.
@@ -237,6 +243,22 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-64 (FR-49): Given `duel.layout`, `coroutine-catch.lua`, `idle.lua`, then stdout is the idle report and stderr is `robot 1: frame 0: instruction limit exceeded`.
 - AC-65 (FR-49): Given `duel.layout`, `coroutine-memory.lua`, `idle.lua`, then stdout is the idle report and stderr is `robot 1: frame 0: memory limit exceeded`.
 - AC-66 (FR-33): Given `duel.layout`, `stdlib-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: 3 2`.
+
+### Turret
+- AC-67 (FR-50, FR-51, FR-52): Given `duel.layout`, `turret-probe.lua`, `idle.lua`, then stdout is the idle report and stderr is `robot 1: frame 6: 18.00 36.00 54.00 72.00 90.00 90.00`.
+- AC-68 (FR-51, FR-52): Given `duel.layout`, `aim-left-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 5: 342.00 270.00`.
+- AC-69 (FR-52): Given `duel.layout`, `aim-180-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 18.00`.
+- AC-70 (FR-51): Given `duel.layout`, `turret-follow-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 10: 1.57 90.00`. The same stderr is given with `aim-nan-probe.lua` in place of `turret-follow-probe.lua`.
+- AC-71 (FR-52): Given `duel.layout`, `aim-hold-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 10: 1.57 0.00`.
+- AC-72 (FR-25, FR-51): Given `below.layout`, `aim-shot.lua`, `idle.lua`, then stdout is:
+  ```text
+  seed: 0
+  frames: 3600
+  result: win 1
+  robot 1: hp=100 x=100.00 y=300.00 angle=0.00
+  robot 2: hp=80 x=100.00 y=700.00 angle=0.00
+  ```
+- AC-73 (FR-40): Given `duel.layout`, `enemy-turret-probe.lua`, `aim-90.lua`, then stderr is `robot 1: frame 6: 90.00`.
 
 ### Sample bots
 - AC-60 (FR-47): When `luabots-sim --seed 1 bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua` (paths from the repository root), then the exit code is 0, stderr is empty and the first line of stdout is `seed: 1`.

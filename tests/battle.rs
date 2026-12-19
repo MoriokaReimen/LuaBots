@@ -949,3 +949,82 @@ end
         .collect();
     assert_eq!(robot_1, ["robot 1: hp=100 x=140.00 y=300.00 angle=0.00"]);
 }
+
+#[test]
+fn ac_67_turret_turns_18_degrees_per_frame_to_the_aim() {
+    assert_eq!(
+        sim("duel.layout", &["turret-probe.lua", "idle.lua"]),
+        (
+            IDLE_REPORT.to_string(),
+            "robot 1: frame 6: 18.00 36.00 54.00 72.00 90.00 90.00\n".to_string(),
+            0
+        )
+    );
+}
+
+#[test]
+fn ac_68_negative_aim_turns_the_shorter_way() {
+    check_stderr(
+        "duel.layout",
+        &["aim-left-probe.lua", "idle.lua"],
+        &["robot 1: frame 5: 342.00 270.00"],
+    );
+}
+
+#[test]
+fn ac_69_opposite_aim_turns_toward_plus_y() {
+    check_stderr(
+        "duel.layout",
+        &["aim-180-probe.lua", "idle.lua"],
+        &["robot 1: frame 1: 18.00"],
+    );
+}
+
+#[test]
+fn ac_70_turret_without_aim_follows_the_body() {
+    check_stderr(
+        "duel.layout",
+        &["turret-follow-probe.lua", "idle.lua"],
+        &["robot 1: frame 10: 1.57 90.00"],
+    );
+}
+
+#[test]
+fn ac_70_turret_with_nan_aim_follows_the_body() {
+    check_stderr(
+        "duel.layout",
+        &["aim-nan-probe.lua", "idle.lua"],
+        &["robot 1: frame 10: 1.57 90.00"],
+    );
+}
+
+#[test]
+fn ac_71_aimed_turret_does_not_turn_with_the_body() {
+    check_stderr(
+        "duel.layout",
+        &["aim-hold-probe.lua", "idle.lua"],
+        &["robot 1: frame 10: 1.57 0.00"],
+    );
+}
+
+#[test]
+fn ac_72_bullet_flies_along_the_turret() {
+    check_report(
+        "below.layout",
+        &["aim-shot.lua", "idle.lua"],
+        "seed: 0\n\
+frames: 3600\n\
+result: win 1\n\
+robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
+robot 2: hp=80 x=100.00 y=700.00 angle=0.00\n",
+    );
+}
+
+#[test]
+fn ac_73_enemy_turret_in_input() {
+    check_stderr(
+        "duel.layout",
+        &["enemy-turret-probe.lua", "aim-90.lua"],
+        &["robot 1: frame 6: 90.00"],
+    );
+}

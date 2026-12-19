@@ -108,6 +108,8 @@ pub struct Robot {
     pub y: f64,
     /// Heading in radians, 0 ≤ angle < 2π.
     pub angle: f64,
+    /// Field angle of the turret in radians, 0 ≤ turret < 2π (FR-50).
+    pub turret: f64,
     /// Position change along x in the previous frame, per second.
     pub vx: f64,
     /// Position change along y in the previous frame, per second.
@@ -215,6 +217,7 @@ impl Match {
                 x: start.x,
                 y: start.y,
                 angle: normalize_angle(start.angle),
+                turret: normalize_angle(start.angle),
                 vx: 0.0,
                 vy: 0.0,
                 hp: START_HP,
@@ -325,9 +328,15 @@ impl Match {
         first.then(|| format!("robot {}: frame {frame}: {message}", robot.id))
     }
 
-    /// Step 2 for one robot: turn, then move one axis at a time (FR-22).
+    /// Step 2 for one robot: turn, turn the turret (FR-51), then move one
+    /// axis at a time (FR-22).
     fn move_robot(&mut self, index: usize, command: &Command) {
         let distance = self.robots[index].steer(command);
+        let robot = &mut self.robots[index];
+        let target = command
+            .aim
+            .map_or(robot.angle, |aim| normalize_angle(aim.to_radians()));
+        robot.turret = turn_turret(robot.turret, target);
         let (old_x, old_y, angle) = {
             let r = &self.robots[index];
             (r.x, r.y, r.angle)
@@ -382,8 +391,8 @@ impl Match {
                 self.bullets.push(Bullet {
                     x: robot.x,
                     y: robot.y,
-                    vx: robot.angle.cos() * kind.speed(),
-                    vy: robot.angle.sin() * kind.speed(),
+                    vx: robot.turret.cos() * kind.speed(),
+                    vy: robot.turret.sin() * kind.speed(),
                     kind,
                     owner: robot.id,
                 });
@@ -490,6 +499,28 @@ pub fn normalize_angle(angle: f64) -> f64 {
     if wrapped < TAU { wrapped } else { 0.0 }
 }
 
+/// The turret's angle after one frame of turning toward its target (FR-52).
+///
+/// `current` is the turret's angle and `target` the angle it should reach,
+/// both field angles in radians in the range 0 ≤ angle < 2π. The turret
+/// turns by the shorter way, at most π/10. Returns `target` itself when the
+/// difference is at most π/10; when the target is exactly opposite, the
+/// turret turns toward +y (the angle grows). The result is in the range
+/// 0 ≤ angle < 2π.
+pub fn turn_turret(current: f64, target: f64) -> f64 {
+    // Tolerance for rounding in the difference of two angles.
+    const EPSILON: f64 = 1e-9;
+    let limit = PI / 10.0;
+    let diff = (target - current).rem_euclid(TAU);
+    if diff <= limit + EPSILON || diff >= TAU - limit - EPSILON {
+        target
+    } else if diff <= PI + EPSILON {
+        normalize_angle(current + limit)
+    } else {
+        normalize_angle(current - limit)
+    }
+}
+
 /// The result of a match that reached the frame limit (FR-43).
 ///
 /// `alive` holds `(id, hp)` of the living robots in ascending ID order and has
@@ -548,6 +579,7 @@ mod tests {
             x: 0.0,
             y: 0.0,
             angle: 0.0,
+            turret: 0.0,
             vx: 0.0,
             vy: 0.0,
             hp: START_HP,
@@ -582,5 +614,103 @@ mod tests {
             timeout_result(&[(1, 80), (3, 40), (5, 80), (8, 80)]),
             "draw 1 5 8"
         );
+    }
+
+    /// One degree in radians.
+    const DEG: f64 = PI / 180.0;
+
+    fn close(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn fr_52_turret_already_at_the_target_stays() {
+        assert_eq!(turn_turret(0.0, 0.0), 0.0);
+        assert_eq!(turn_turret(0.3, 0.3), 0.3);
+    }
+
+    #[test]
+    fn fr_52_turret_snaps_to_a_target_within_the_limit() {
+        // The result is the target itself, not a rounded sum.
+        assert_eq!(turn_turret(1.0, 1.0 + 5.0 * DEG), 1.0 + 5.0 * DEG);
+        assert_eq!(turn_turret(1.0, 1.0 - 5.0 * DEG), 1.0 - 5.0 * DEG);
+        // A difference of exactly π/10 is still "at most π/10".
+        assert_eq!(turn_turret(0.0, PI / 10.0), PI / 10.0);
+        assert_eq!(turn_turret(PI / 10.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn fr_52_turret_turns_at_most_18_degrees() {
+        close(turn_turret(0.0, 90.0 * DEG), 18.0 * DEG);
+        close(turn_turret(72.0 * DEG, 91.0 * DEG), 90.0 * DEG);
+        close(turn_turret(200.0 * DEG, 100.0 * DEG), 182.0 * DEG);
+    }
+
+    #[test]
+    fn fr_52_turret_takes_the_shorter_way() {
+        // 0 → 270 degrees is shorter through 342 than through 18.
+        close(turn_turret(0.0, 270.0 * DEG), 342.0 * DEG);
+        close(turn_turret(10.0 * DEG, 200.0 * DEG), 352.0 * DEG);
+        close(turn_turret(10.0 * DEG, 170.0 * DEG), 28.0 * DEG);
+    }
+
+    #[test]
+    fn fr_52_turret_wraps_around_zero() {
+        close(turn_turret(350.0 * DEG, 30.0 * DEG), 8.0 * DEG);
+        close(turn_turret(10.0 * DEG, 330.0 * DEG), 352.0 * DEG);
+        // Within the limit across 0/360: the target itself.
+        assert_eq!(turn_turret(351.0 * DEG, 9.0 * DEG), 9.0 * DEG);
+        assert_eq!(turn_turret(9.0 * DEG, 351.0 * DEG), 351.0 * DEG);
+        assert_eq!(turn_turret(355.0 * DEG, 0.0), 0.0);
+    }
+
+    #[test]
+    fn fr_52_exactly_opposite_target_turns_toward_plus_y() {
+        close(turn_turret(0.0, PI), PI / 10.0);
+        close(turn_turret(PI, 0.0), PI + PI / 10.0);
+        close(turn_turret(PI / 2.0, 3.0 * PI / 2.0), PI / 2.0 + PI / 10.0);
+        // From 351 degrees the +y way crosses 0.
+        close(turn_turret(351.0 * DEG, 171.0 * DEG), 9.0 * DEG);
+    }
+
+    #[test]
+    fn fr_52_turret_result_stays_in_range() {
+        for (current, target) in [(350.0, 30.0), (10.0, 330.0), (351.0, 171.0), (359.0, 180.0)] {
+            let angle = turn_turret(current * DEG, target * DEG);
+            assert!(
+                (0.0..TAU).contains(&angle),
+                "{current} -> {target}: {angle}"
+            );
+        }
+    }
+
+    /// A match of two robots that never set `aim`, both starting at `angle`.
+    fn idle_match(angle: f64) -> Match {
+        let script = || {
+            Script::from_source("idle.lua", "function update() return {} end", 0, 1)
+                .expect("script loads")
+        };
+        let start = |x| crate::arena::RobotStart { x, y: 300.0, angle };
+        let arena = Arena {
+            obstacles: Vec::new(),
+            robots: vec![start(100.0), start(500.0)],
+        };
+        Match::new(vec![script(), script()], arena)
+    }
+
+    #[test]
+    fn fr_50_turret_starts_at_the_start_angle() {
+        let game = idle_match(PI / 2.0);
+        for robot in game.robots() {
+            assert_eq!(robot.turret, robot.angle);
+            assert_eq!(robot.turret, PI / 2.0);
+        }
+    }
+
+    #[test]
+    fn fr_51_turret_without_aim_stays_straight_ahead() {
+        let mut game = idle_match(PI / 2.0);
+        assert_eq!(game.step(), Vec::<String>::new());
+        assert_eq!(game.robots()[0].turret, PI / 2.0);
     }
 }
