@@ -1,4 +1,6 @@
 -- Strong combat bot based on the starter script.
+-- Also fires homing missiles at an enemy in view, strikes an enemy in reach and raises the shield
+-- against a shell or missile that comes at its front.
 -- Globals keep their values between frames.
 
 local BULLET_SPEED = 420 -- Tune to match your game's projectile speed (units/sec)
@@ -122,7 +124,38 @@ local function pick_search_goal(me, field)
 	return gx, gy
 end
 
-function update(input)
+-- Whether (x, y) is within 60 degrees of the hull's direction: the front, which the strike and the shield cover
+local function in_front(me, x, y)
+	local off = (math.atan(y - me.y, x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
+	return math.abs(off) <= math.pi / 3
+end
+
+-- Whether an enemy is in the reach of a strike: within 80 and in front
+local function in_reach(me, enemies)
+	for _, e in ipairs(enemies) do
+		if (e.x - me.x) ^ 2 + (e.y - me.y) ^ 2 <= 80 ^ 2 and in_front(me, e.x, e.y) then return true end
+	end
+	return false
+end
+
+-- Whether a cannon shell or a missile of another robot comes at our front: within 150, flying toward us
+-- on a path that passes within 40 of our center. The shield stops our own attacks and boost, so it is
+-- raised only while this holds.
+local function threatened(me, bullets)
+	for _, b in ipairs(bullets) do
+		local dx, dy = b.x - me.x, b.y - me.y
+		local speed = math.sqrt(b.vx * b.vx + b.vy * b.vy)
+		if b.owner ~= me.id and b.type ~= "machine_gun" and dx * dx + dy * dy < 150 ^ 2
+			and dx * b.vx + dy * b.vy < 0 and math.abs(dx * b.vy - dy * b.vx) < 40 * speed
+			and in_front(me, b.x, b.y) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Driving, aiming and firing cannon and machine gun
+local function act(input)
 	local me = input.self
 	local dt = input.dt or DT
 	local enemies = input.enemies or {}
@@ -214,4 +247,13 @@ function update(input)
 		cannon = aimed,
 		machine_gun = aimed or (math.abs(aim_diff) <= aim_tolerance * 1.6 and dist < 320),
 	}
+end
+
+function update(input)
+	local me = input.self
+	local out = act(input)
+	out.missile = #input.enemies > 0 -- the missile homes, so no aiming is needed
+	out.melee = in_reach(me, input.enemies)
+	out.shield = threatened(me, input.bullets)
+	return out
 end

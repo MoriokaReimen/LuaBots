@@ -1,12 +1,14 @@
 -- Ace: dodges bullets by simulating its own moves a few frames ahead, circles its target with
 -- stop-and-go driving, and fires only shots that are predicted to hit (lead aim, clear line of fire).
+-- Also fires homing missiles at its target, strikes an enemy in reach and raises the shield against a
+-- shell or missile that comes at its front.
 -- Globals keep their values between frames.
 local PI, TAU = math.pi, 2 * math.pi
 local R = 24 -- robot radius
 local DT = 0.05 -- seconds per frame
 local HORIZON = 14 -- frames simulated ahead for every candidate move
 local SPEED = { cannon = 20, machine_gun = 30 } -- bullet speed per frame
-local DAMAGE = { cannon = 20, machine_gun = 2 }
+local DAMAGE = { cannon = 20, machine_gun = 2, missile = 25 }
 -- Patrol points that together see the whole field (view radius 400)
 local WAYPOINTS = {
   { 280, 280 }, { 960, 300 }, { 1640, 280 }, { 1620, 720 }, { 1640, 1160 }, { 960, 1140 }, { 280, 1160 }, { 300, 720 },
@@ -284,7 +286,38 @@ local function shoot(me, target, px, py, world)
   return out
 end
 
-function update(input)
+-- Whether (x, y) is within 60 degrees of the hull's direction: the front, which the strike and the shield cover
+local function in_front(me, x, y)
+  local off = (math.atan(y - me.y, x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
+  return math.abs(off) <= math.pi / 3
+end
+
+-- Whether an enemy is in the reach of a strike: within 80 and in front
+local function in_reach(me, enemies)
+  for _, e in ipairs(enemies) do
+    if (e.x - me.x) ^ 2 + (e.y - me.y) ^ 2 <= 80 ^ 2 and in_front(me, e.x, e.y) then return true end
+  end
+  return false
+end
+
+-- Whether a cannon shell or a missile of another robot comes at our front: within 150, flying toward us
+-- on a path that passes within 40 of our center. The shield stops our own attacks and boost, so it is
+-- raised only while this holds.
+local function threatened(me, bullets)
+  for _, b in ipairs(bullets) do
+    local dx, dy = b.x - me.x, b.y - me.y
+    local speed = math.sqrt(b.vx * b.vx + b.vy * b.vy)
+    if b.owner ~= me.id and b.type ~= "machine_gun" and dx * dx + dy * dy < 150 ^ 2
+      and dx * b.vx + dy * b.vy < 0 and math.abs(dx * b.vy - dy * b.vx) < 40 * speed
+      and in_front(me, b.x, b.y) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Driving, aiming and firing cannon and machine gun
+local function act(input)
   local me = input.self
   local world = {
     width = input.field.width,
@@ -307,5 +340,14 @@ function update(input)
   local move = drive(input, goal, world)
   local out = target and shoot(me, target, move.x, move.y, world) or {}
   out.turn, out.throttle, out.boost = move.turn, move.throttle, move.boost
+  return out
+end
+
+function update(input)
+  local me = input.self
+  local out = act(input)
+  out.missile = #input.enemies > 0 -- the turret already aims at the target, and the missile homes
+  out.melee = in_reach(me, input.enemies)
+  out.shield = threatened(me, input.bullets)
   return out
 end

@@ -65,7 +65,8 @@ impl Card<'_> {
     /// the value text. A bar that is not orange is cut into `segments`
     /// parts (FR-34).
     fn row(&self, index: u32, name: &str, row: &Row, color: Color, segments: u32) {
-        let top = 44.0 + 27.0 * f64::from(index);
+        // Five rows: the last bar ends at 144, inside the card (FR-30).
+        let top = 44.0 + 22.0 * f64::from(index);
         let baseline = top + BAR_HEIGHT - 1.0;
         self.text(name, TEXT_LEFT, baseline, ROW_SIZE);
         self.text(&row.text, BAR_LEFT + BAR_WIDTH + 6.0, baseline, ROW_SIZE);
@@ -120,7 +121,7 @@ pub fn draw(game: &Match, names: &[&str], view: &View) {
     }
 }
 
-/// Draws the `HP`, `MG`, `CN` and `BST` rows of the living `robot` (FR-32
+/// Draws the `HP`, `MG`, `CN`, `MSL` and `BST` rows of the living `robot` (FR-32
 /// to FR-35). `frame` is the number of frames simulated so far.
 fn draw_rows(card: &Card, robot: &Robot, frame: u32) {
     let hp = Row {
@@ -137,11 +138,12 @@ fn draw_rows(card: &Card, robot: &Robot, frame: u32) {
     let weapons = [
         ("MG", BulletKind::MachineGun, robot.machine_gun),
         ("CN", BulletKind::Cannon, robot.cannon),
+        ("MSL", BulletKind::Missile, robot.missile),
     ];
     for (index, (name, kind, weapon)) in (1..).zip(weapons) {
         let row = hud::weapon_row(kind, weapon.ammo, weapon.wait(frame));
         card.row(index, name, &row, WHITE, kind.magazine());
     }
     let boost = hud::boost_row(robot.boost_left, robot.boost_unavailable());
-    card.row(3, "BST", &boost, CYAN, 1);
+    card.row(4, "BST", &boost, CYAN, 1);
 }

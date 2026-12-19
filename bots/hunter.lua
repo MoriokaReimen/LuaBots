@@ -1,4 +1,5 @@
--- Drives to random points to search; drives toward the nearest enemy in view, aims the turret at it and fires when the turret points at it.
+-- Drives to random points to search; drives toward the nearest enemy in view, aims the turret at it and fires cannon, machine gun and missile when the turret points at it.
+-- Strikes an enemy in reach and raises the shield against a shell or missile that comes at its front.
 -- Globals keep their values between frames.
 -- The `turn` value that points `me` at (x, y); the game limits it to -100..100
 local function turn_to(me, x, y)
@@ -7,7 +8,38 @@ local function turn_to(me, x, y)
   return diff / (math.pi / 20) * 100
 end
 
-function update(input)
+-- Whether (x, y) is within 60 degrees of the hull's direction: the front, which the strike and the shield cover
+local function in_front(me, x, y)
+  local off = (math.atan(y - me.y, x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
+  return math.abs(off) <= math.pi / 3
+end
+
+-- Whether an enemy is in the reach of a strike: within 80 and in front
+local function in_reach(me, enemies)
+  for _, e in ipairs(enemies) do
+    if (e.x - me.x) ^ 2 + (e.y - me.y) ^ 2 <= 80 ^ 2 and in_front(me, e.x, e.y) then return true end
+  end
+  return false
+end
+
+-- Whether a cannon shell or a missile of another robot comes at our front: within 150, flying toward us
+-- on a path that passes within 40 of our center. The shield stops our own attacks and boost, so it is
+-- raised only while this holds.
+local function threatened(me, bullets)
+  for _, b in ipairs(bullets) do
+    local dx, dy = b.x - me.x, b.y - me.y
+    local speed = math.sqrt(b.vx * b.vx + b.vy * b.vy)
+    if b.owner ~= me.id and b.type ~= "machine_gun" and dx * dx + dy * dy < 150 ^ 2
+      and dx * b.vx + dy * b.vy < 0 and math.abs(dx * b.vy - dy * b.vx) < 40 * speed
+      and in_front(me, b.x, b.y) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Driving, aiming and firing
+local function act(input)
   local me = input.self
   local target, best = nil, math.huge
   for _, e in ipairs(input.enemies) do
@@ -38,6 +70,15 @@ function update(input)
     aim = aim,
     throttle = 50,
     cannon = aimed,
-    machine_gun = aimed
+    machine_gun = aimed,
+    missile = aimed
   }
+end
+
+function update(input)
+  local me = input.self
+  local out = act(input)
+  out.melee = in_reach(me, input.enemies)
+  out.shield = threatened(me, input.bullets)
+  return out
 end

@@ -72,7 +72,7 @@ pub struct Row {
     pub orange: bool,
 }
 
-/// The `MG` or `CN` row of a status card (FR-34).
+/// The `MG`, `CN` or `MSL` row of a status card (FR-34).
 ///
 /// `kind` is the weapon, `ammo` the shots left in its magazine and `wait`
 /// the frames until it is ready (Battle FR-40). With ammunition left the row
@@ -268,6 +268,15 @@ pub fn flame_center(x: f64, y: f64, angle: f64) -> (f64, f64) {
     (x - angle.cos() * 36.0, y - angle.sin() * 36.0)
 }
 
+/// The center of the picture of a strike (FR-51).
+///
+/// (`x`, `y`) is the center of the striking robot and `angle` its heading in
+/// radians. Returns the point on the line from the robot's center along its
+/// angle, at distance 40: in front of the robot.
+pub fn strike_center(x: f64, y: f64, angle: f64) -> (f64, f64) {
+    (x + angle.cos() * 40.0, y + angle.sin() * 40.0)
+}
+
 /// The corner points of a panel (FR-44).
 ///
 /// A panel is a rectangle whose top-left and bottom-right corners are cut
@@ -427,6 +436,27 @@ mod tests {
     fn fr_15_fr_40_effect_sizes_of_ac_40() {
         assert_eq!(effect_size(BulletKind::Cannon), (24.0, 48.0));
         assert_eq!(effect_size(BulletKind::MachineGun), (12.0, 24.0));
+        assert_eq!(effect_size(BulletKind::Missile), (24.0, 48.0));
+    }
+
+    #[test]
+    fn fr_39_missile_flash_center_of_ac_43() {
+        close(
+            flash_center(100.0, 300.0, 0.0, BulletKind::Missile),
+            (134.0, 300.0),
+        );
+    }
+
+    #[test]
+    fn fr_51_strike_centers_of_ac_42() {
+        close(strike_center(100.0, 300.0, 0.0), (140.0, 300.0));
+        close(strike_center(100.0, 300.0, PI / 2.0), (100.0, 340.0));
+    }
+
+    #[test]
+    fn fr_51_strike_center_of_a_robot_facing_left_and_up() {
+        close(strike_center(100.0, 300.0, PI), (60.0, 300.0));
+        close(strike_center(100.0, 300.0, 1.5 * PI), (100.0, 260.0));
     }
 
     #[test]
@@ -631,6 +661,7 @@ mod tests {
         let row = weapon_row(BulletKind::MachineGun, 24, 0);
         assert_row(&row, 0.6, "24/40", false);
         assert_row(&weapon_row(BulletKind::Cannon, 5, 0), 1.0, "5/5", false);
+        assert_row(&weapon_row(BulletKind::Missile, 2, 0), 0.5, "2/4", false);
     }
 
     #[test]
@@ -639,6 +670,8 @@ mod tests {
         assert_row(&row, 0.68, "RELOAD 3.2s", true);
         let row = weapon_row(BulletKind::Cannon, 0, 300);
         assert_row(&row, 0.0, "RELOAD 15.0s", true);
+        let row = weapon_row(BulletKind::Missile, 0, 200);
+        assert_row(&row, 0.5, "RELOAD 10.0s", true);
     }
 
     #[test]
