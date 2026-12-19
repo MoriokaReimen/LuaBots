@@ -5,13 +5,12 @@ use luabots::battle::{BulletKind, Match, Robot, START_HP};
 use luabots::hud::{self, HpColor, Row};
 use macroquad::prelude::*;
 
-use crate::{DARK, View, shadowed_text, team_color};
+use crate::{CYAN, DARK, View, panel, shadowed_text, team_color};
 
-/// Bar color of the `BST` row.
-const CYAN: Color = Color::new(0.2, 0.9, 0.95, 1.0);
-/// Left edge and width of the bars inside a card, in field units.
-const BAR_LEFT: f64 = 48.0;
-const BAR_WIDTH: f64 = 110.0;
+/// Left edge and width of the bars inside a card, in field units; narrow, so
+/// that `BST` before the bar and `RECHARGE 100%` after it fit in the card.
+const BAR_LEFT: f64 = 82.0;
+const BAR_WIDTH: f64 = 165.0;
 
 /// One card while it is drawn. Positions and sizes given to its methods are
 /// in field units, relative to the card's top-left corner.
@@ -56,17 +55,17 @@ impl Card<'_> {
     /// the value text. A bar that is not orange is cut into `segments`
     /// parts (FR-34).
     fn row(&self, index: u32, name: &str, row: &Row, color: Color, segments: u32) {
-        let top = 32.0 + 18.0 * f64::from(index);
-        self.text(name, 12.0, top + 10.0, 16.0);
-        self.text(&row.text, BAR_LEFT + BAR_WIDTH + 8.0, top + 10.0, 16.0);
+        let top = 48.0 + 27.0 * f64::from(index);
+        self.text(name, 18.0, top + 15.0, 24.0);
+        self.text(&row.text, BAR_LEFT + BAR_WIDTH + 12.0, top + 15.0, 24.0);
         let color = if row.orange { ORANGE } else { color };
-        self.rect(BAR_LEFT, top, BAR_WIDTH, 10.0, Color { a: 0.3, ..color });
+        self.rect(BAR_LEFT, top, BAR_WIDTH, 15.0, Color { a: 0.3, ..color });
         let filled = BAR_WIDTH * row.fraction.clamp(0.0, 1.0);
-        self.rect(BAR_LEFT, top, filled, 10.0, color);
+        self.rect(BAR_LEFT, top, filled, 15.0, color);
         let cuts = if row.orange { 0 } else { segments };
         for cut in 1..cuts {
             let x = BAR_LEFT + BAR_WIDTH * f64::from(cut) / f64::from(segments);
-            self.rect(x - 0.5, top, 1.0, 10.0, DARK);
+            self.rect(x - 0.75, top, 1.5, 15.0, DARK);
         }
     }
 }
@@ -80,16 +79,23 @@ pub fn draw(game: &Match, names: &[&str], view: &View) {
         let card = Card {
             view,
             x: 8.0,
-            y: 36.0 + 112.0 * f64::from(slot),
+            y: 54.0 + 168.0 * f64::from(slot),
             alpha: if alive { 1.0 } else { 0.4 },
         };
-        card.rect(0.0, 0.0, 280.0, 104.0, Color { a: 0.6, ..DARK });
-        card.rect(0.0, 0.0, 4.0, 104.0, team_color(robot.id));
-        card.text(&hud::card_title(robot.id, name), 12.0, 22.0, 20.0);
+        let (left, top) = view.point(card.x, card.y);
+        let rect = Rect::new(left, top, view.len(504.0), view.len(156.0));
+        let fill = Color {
+            a: 0.6 * card.alpha,
+            ..DARK
+        };
+        panel(rect, view.len(12.0), fill, card.alpha);
+        // The stripe starts below the cut corner.
+        card.rect(0.0, 12.0, 6.0, 144.0, team_color(robot.id));
+        card.text(&hud::card_title(robot.id, name), 18.0, 33.0, 30.0);
         if alive {
             draw_rows(&card, robot, game.frames());
         } else {
-            card.text("DESTROYED", 12.0, 64.0, 24.0);
+            card.text("DESTROYED", 18.0, 96.0, 36.0);
         }
     }
 }

@@ -212,6 +212,27 @@ pub fn flame_center(x: f64, y: f64, angle: f64) -> (f64, f64) {
     (x - angle.cos() * 36.0, y - angle.sin() * 36.0)
 }
 
+/// The corner points of a panel (FR-44).
+///
+/// A panel is a rectangle whose top-left and bottom-right corners are cut
+/// off. (`x`, `y`) is the top-left corner of the uncut rectangle, `width` and
+/// `height` its size and `cut` the length the cut takes from both edges that
+/// meet in a cut corner. Returns the six points clockwise, starting at the
+/// right end of the top-left cut: top edge, right edge down to the
+/// bottom-right cut, bottom edge, left edge up to the top-left cut. With
+/// `cut` 0 the points of each cut corner are the same point.
+pub fn panel_outline(x: f64, y: f64, width: f64, height: f64, cut: f64) -> [(f64, f64); 6] {
+    let (right, bottom) = (x + width, y + height);
+    [
+        (x + cut, y),
+        (right, y),
+        (right, bottom - cut),
+        (right - cut, bottom),
+        (x, bottom),
+        (x, y + cut),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,5 +478,51 @@ mod tests {
     #[test]
     fn fr_19_no_survivors_is_game_over() {
         assert_eq!(banner(Some("no survivors"), false), Some("GAME OVER"));
+    }
+
+    #[test]
+    fn fr_44_panel_outline_of_ac_30() {
+        assert_eq!(
+            panel_outline(0.0, 0.0, 100.0, 40.0, 10.0),
+            [
+                (10.0, 0.0),
+                (100.0, 0.0),
+                (100.0, 30.0),
+                (90.0, 40.0),
+                (0.0, 40.0),
+                (0.0, 10.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn fr_44_panel_outline_moves_with_its_top_left_corner() {
+        // The first status card of FR-30 and FR-31.
+        assert_eq!(
+            panel_outline(8.0, 54.0, 504.0, 156.0, 12.0),
+            [
+                (20.0, 54.0),
+                (512.0, 54.0),
+                (512.0, 198.0),
+                (500.0, 210.0),
+                (8.0, 210.0),
+                (8.0, 66.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn fr_44_panel_outline_with_cut_0_is_a_rectangle() {
+        assert_eq!(
+            panel_outline(5.0, 7.0, 100.0, 40.0, 0.0),
+            [
+                (5.0, 7.0),
+                (105.0, 7.0),
+                (105.0, 47.0),
+                (105.0, 47.0),
+                (5.0, 47.0),
+                (5.0, 7.0),
+            ]
+        );
     }
 }
