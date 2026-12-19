@@ -1,6 +1,7 @@
 //! Integration tests for `specs/game-window/requirement.md`: AC-6, AC-16,
 //! the `luabots-sim` half of AC-22 (the template against the fifteen
-//! built-in enemies) and AC-46 (each new enemy file runs a match).
+//! built-in enemies), AC-46 (each new enemy file runs a match) and AC-53
+//! (the sixteen files run a match for the seeds 1 to 5).
 //!
 //! Every `luabots` case ends before a window opens. The other ACs are manual
 //! or covered by the unit tests in `src/hud.rs` and `src/script.rs`.
@@ -60,30 +61,45 @@ fn fr_1_file_arguments_after_a_seed_are_a_usage_error() {
     check_usage_error(&["--seed", "1", &fx("idle.lua"), &fx("idle.lua")]);
 }
 
+/// The 16 files of AC-22: the template and the fifteen built-in enemies.
+const SIXTEEN_FILES: [&str; 16] = [
+    "bots/template.lua",
+    "bots/hunter.lua",
+    "bots/patrol.lua",
+    "bots/sitting-duck.lua",
+    "bots/ace.lua",
+    "bots/combat.lua",
+    "bots/brawler.lua",
+    "bots/sniper.lua",
+    "bots/rocketeer.lua",
+    "bots/turtle.lua",
+    "bots/skirmisher.lua",
+    "bots/hunter.lua",
+    "bots/patrol.lua",
+    "bots/sitting-duck.lua",
+    "bots/ace.lua",
+    "bots/combat.lua",
+];
+
+/// Runs `luabots-sim --seed <seed>` with [`SIXTEEN_FILES`] and checks that
+/// it ends without an error. The ACs do not give stdout.
+fn check_sixteen_files_run_a_match(seed: &str) {
+    let mut args = vec!["--seed", seed];
+    args.extend(SIXTEEN_FILES);
+    let (_, stderr, code) = run_exe(env!("CARGO_BIN_EXE_luabots-sim"), &args);
+    assert_eq!((stderr.as_str(), code), ("", 0), "seed {seed}");
+}
+
 #[test]
 fn ac_22_template_runs_a_match_against_the_fifteen_built_in_enemies() {
-    let args = [
-        "--seed",
-        "1",
-        "bots/template.lua",
-        "bots/hunter.lua",
-        "bots/patrol.lua",
-        "bots/sitting-duck.lua",
-        "bots/ace.lua",
-        "bots/combat.lua",
-        "bots/brawler.lua",
-        "bots/sniper.lua",
-        "bots/rocketeer.lua",
-        "bots/turtle.lua",
-        "bots/skirmisher.lua",
-        "bots/hunter.lua",
-        "bots/patrol.lua",
-        "bots/sitting-duck.lua",
-        "bots/ace.lua",
-        "bots/combat.lua",
-    ];
-    let (_, stderr, code) = run_exe(env!("CARGO_BIN_EXE_luabots-sim"), &args);
-    assert_eq!((stderr.as_str(), code), ("", 0));
+    check_sixteen_files_run_a_match("1");
+}
+
+#[test]
+fn ac_53_sixteen_files_run_a_match_without_error_for_seeds_1_to_5() {
+    for seed in ["1", "2", "3", "4", "5"] {
+        check_sixteen_files_run_a_match(seed);
+    }
 }
 
 /// AC-46: the enemy file `bots/<file>` runs a match against the hunter, the

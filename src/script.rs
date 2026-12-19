@@ -778,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn game_window_fr_56_turtle_keeps_its_shield_up_while_a_bullet_is_in_view() {
+    fn game_window_fr_56_turtle_fires_and_keeps_its_shield_down_under_machine_gun_fire() {
         let gunner = "function update() return { machine_gun = true } end";
         let mut game = duel(IDLE, gunner, (300.0, 0.0));
         let turtle = bot(TURTLE, 1);
@@ -788,10 +788,24 @@ mod tests {
             let seen = |b: &crate::battle::Bullet| b.owner == 2 && in_view(me, b.x, b.y);
             assert!(game.bullets().iter().any(seen), "test setup: no bullet");
             let command = turtle.update(&game, 0).expect("update runs");
-            assert!(command.shield, "frame {}: {command:?}", game.frames());
+            assert!(!command.shield, "frame {}: {command:?}", game.frames());
+            assert!(command.cannon && command.machine_gun, "{command:?}");
             assert_eq!(command.throttle, 0.0, "{command:?}");
             game.step();
         }
+    }
+
+    #[test]
+    fn game_window_fr_56_turtle_shields_against_a_shell_at_its_front() {
+        let shooter = "function update(input) return { cannon = input.frame == 0 } end";
+        let mut game = duel(TURTLE, shooter, (300.0, 0.0));
+        let mut shielded = false;
+        for _ in 0..30 {
+            assert_eq!(game.step(), Vec::<String>::new());
+            shielded |= game.robots()[0].shield;
+        }
+        assert!(shielded, "the shield was never up");
+        assert_eq!(game.robots()[0].hp, 100);
     }
 
     #[test]
@@ -838,6 +852,203 @@ mod tests {
                 assert!(command.turn != 0.0, "{name}, frame {frame}: {command:?}");
             }
         }
+    }
+
+    // Game window FR-59 to FR-61 (AC-50 to AC-52): shield, missile defence
+    // and missiles near an obstacle, for every built-in file they name.
+
+    const HUNTER: &str = include_str!("../bots/hunter.lua");
+    const PATROL: &str = include_str!("../bots/patrol.lua");
+    const ACE: &str = include_str!("../bots/ace.lua");
+    const COMBAT: &str = include_str!("../bots/combat.lua");
+
+    /// In how many of the first 60 frames the shield of robot 1 (`me`) is up
+    /// against `enemy` at (1260, 720), and its HP after them.
+    fn shield_frames_and_hp(me: &str, enemy: &str) -> (usize, i32) {
+        let mut game = duel(me, enemy, (300.0, 0.0));
+        let mut frames = 0;
+        for _ in 0..60 {
+            assert_eq!(game.step(), Vec::<String>::new());
+            frames += usize::from(game.robots()[0].shield);
+        }
+        (frames, game.robots()[0].hp)
+    }
+
+    #[test]
+    fn game_window_ac_50_shield_is_for_shells_and_never_for_machine_gun_bullets() {
+        let gunner = "function update() return { machine_gun = true } end";
+        let shooter = "function update(input) return { cannon = input.frame == 0 } end";
+        let mut failures = Vec::new();
+        for (name, source) in [
+            ("hunter", HUNTER),
+            ("patrol", PATROL),
+            ("ace", ACE),
+            ("combat", COMBAT),
+            ("brawler", BRAWLER),
+            ("turtle", TURTLE),
+        ] {
+            let (frames, _) = shield_frames_and_hp(source, gunner);
+            if frames != 0 {
+                failures.push(format!("{name}: shield up in {frames} frames of bullets"));
+            }
+            let (frames, hp) = shield_frames_and_hp(source, shooter);
+            if frames == 0 || hp <= 80 {
+                failures.push(format!("{name}: shell: {frames} shield frames, {hp} HP"));
+            }
+        }
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    /// Where the missile of AC-51 is, seen from robot 1.
+    const MISSILE_OFFSET: (f64, f64) = (200.0, 60.0);
+
+    /// A match in the frame of AC-51: robot 1 at [`ME`] with angle 0, no
+    /// enemy in view, and one missile of robot 2 at `ME + MISSILE_OFFSET`
+    /// that flies straight at robot 1. The turret of robot 1 points along +x,
+    /// or at the missile when `turret_at_missile`.
+    fn incoming_missile(turret_at_missile: bool) -> Match {
+        use crate::arena::{Arena, RobotStart};
+        let (dx, dy) = MISSILE_OFFSET;
+        // Robot 2 is on the same line, 20 missile frames (12 a frame) behind.
+        let scale = (dx.hypot(dy) + 240.0) / dx.hypot(dy);
+        let arena = Arena {
+            obstacles: Vec::new(),
+            robots: vec![
+                RobotStart {
+                    x: ME.0,
+                    y: ME.1,
+                    angle: 0.0,
+                },
+                RobotStart {
+                    x: ME.0 + dx * scale,
+                    y: ME.1 + dy * scale,
+                    angle: (-dy).atan2(-dx),
+                },
+            ],
+        };
+        let me = if turret_at_missile {
+            "function update() return { aim = math.deg(math.atan(60, 200)) } end"
+        } else {
+            IDLE
+        };
+        let launcher = "function update(input) return { missile = input.frame == 0 } end";
+        let mut game = Match::new(vec![bot(me, 1), bot(launcher, 2)], arena);
+        let arrived = |game: &Match| {
+            let at = |b: &Bullet| (b.x - ME.0 - dx).hypot(b.y - ME.1 - dy) < 1e-6;
+            game.bullets().iter().any(at)
+        };
+        for _ in 0..30 {
+            if arrived(&game) {
+                break;
+            }
+            game.step();
+        }
+        assert!(arrived(&game), "test setup: {:?}", game.bullets());
+        let turret = game.robots()[0].turret;
+        let wanted = if turret_at_missile { dy.atan2(dx) } else { 0.0 };
+        assert!(
+            (turret - wanted).abs() < 1e-9,
+            "test setup: turret {turret}"
+        );
+        assert_eq!(game.robots()[0].angle, 0.0, "test setup");
+        game
+    }
+
+    /// What is wrong with the answers of `source` to the input of AC-51.
+    fn missile_defence_faults(source: &str) -> Vec<String> {
+        let mut faults = Vec::new();
+        let update = |turret_at_missile| {
+            let game = incoming_missile(turret_at_missile);
+            bot(source, 1).update(&game, 0).expect("update runs")
+        };
+        let first = update(false);
+        let to_missile = MISSILE_OFFSET.1.atan2(MISSILE_OFFSET.0).to_degrees();
+        // "Toward the missile": within the 10 degrees in which FR-60 fires.
+        let aimed = |aim: f64| ((aim - to_missile + 180.0).rem_euclid(360.0) - 180.0).abs() < 10.0;
+        if !first.aim.is_some_and(aimed) {
+            faults.push(format!("aim {:?} is not at {to_missile}", first.aim));
+        }
+        if first.machine_gun {
+            faults.push("machine gun before the turret points at the missile".to_string());
+        }
+        let second = update(true);
+        if !second.machine_gun {
+            faults.push("no machine gun with the turret at the missile".to_string());
+        }
+        for (frame, command) in [("first", first), ("second", second)] {
+            if command.cannon || command.missile {
+                faults.push(format!("{frame}: cannon or missile: {command:?}"));
+            }
+        }
+        faults
+    }
+
+    #[test]
+    fn game_window_ac_51_bots_aim_at_an_incoming_missile_and_fire_the_machine_gun() {
+        let mut failures = Vec::new();
+        for (name, source) in [
+            ("hunter", HUNTER),
+            ("patrol", PATROL),
+            ("ace", ACE),
+            ("combat", COMBAT),
+            ("brawler", BRAWLER),
+            ("rocketeer", ROCKETEER),
+            ("turtle", TURTLE),
+            ("skirmisher", SKIRMISHER),
+        ] {
+            for fault in missile_defence_faults(source) {
+                failures.push(format!("{name}: {fault}"));
+            }
+        }
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    /// In how many of the first 60 frames `source` asks for a missile as
+    /// robot 1 that stays at [`ME`] with angle 0, with an idle enemy at
+    /// (1260, 720) and the given obstacles.
+    fn missile_requests(source: &str, obstacles: Vec<Obstacle>) -> usize {
+        use crate::arena::{Arena, RobotStart};
+        let start = |x, angle| RobotStart { x, y: ME.1, angle };
+        let robots = vec![start(ME.0, 0.0), start(ME.0 + 300.0, PI)];
+        let arena = Arena { obstacles, robots };
+        let mut game = Match::new(vec![bot(IDLE, 1), bot(IDLE, 2)], arena);
+        let script = bot(source, 1);
+        let mut requests = 0;
+        for _ in 0..60 {
+            let command = script.update(&game, 0).expect("update runs");
+            requests += usize::from(command.missile);
+            game.step();
+        }
+        requests
+    }
+
+    #[test]
+    fn game_window_ac_52_no_missile_while_an_obstacle_is_nearer_than_90() {
+        // Behind robot 1: its nearest point (900, 720) is 60 from the center.
+        let behind = Obstacle {
+            x: 860.0,
+            y: 700.0,
+            width: 40.0,
+            height: 40.0,
+        };
+        assert_eq!(point_rect_distance(ME.0, ME.1, &behind), 60.0, "test setup");
+        let mut failures = Vec::new();
+        for (name, source) in [
+            ("hunter", HUNTER),
+            ("patrol", PATROL),
+            ("ace", ACE),
+            ("combat", COMBAT),
+            ("rocketeer", ROCKETEER),
+        ] {
+            let near = missile_requests(source, vec![behind]);
+            if near != 0 {
+                failures.push(format!("{name}: {near} missiles next to the obstacle"));
+            }
+            if missile_requests(source, Vec::new()) == 0 {
+                failures.push(format!("{name}: no missile without an obstacle"));
+            }
+        }
+        assert_eq!(failures, Vec::<String>::new());
     }
 
     #[test]
