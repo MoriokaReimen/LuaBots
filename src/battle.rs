@@ -21,8 +21,14 @@ pub const START_HP: i32 = 100;
 pub const BOOST_MAX: f64 = 100.0;
 /// How far a missile sees its target (FR-58).
 const MISSILE_SIGHT: f64 = 400.0;
-/// Frames a missile flies before it is removed (FR-60).
-const MISSILE_LIFE: u32 = 200;
+/// Frames a missile flies before it explodes (FR-60).
+const MISSILE_LIFE: u32 = 60;
+/// Radius of the circle a missile counts as for other robots' bullets (FR-66).
+const MISSILE_RADIUS: f64 = 8.0;
+/// Radius around an explosion in which robots take blast damage (FR-65).
+const BLAST_RADIUS: f64 = 60.0;
+/// Blast damage of an exploding missile (FR-65).
+const BLAST_DAMAGE: i32 = 10;
 /// Largest center distance at which a strike hits (FR-62).
 const STRIKE_REACH: f64 = 80.0;
 /// Damage of a strike (FR-62).
@@ -230,8 +236,8 @@ pub struct Shot {
     pub kind: BulletKind,
 }
 
-/// The point where a bullet stopped on a robot or an obstacle in a frame
-/// (FR-30, game-window FR-38).
+/// The point where a bullet stopped on a robot or an obstacle, or where a
+/// missile exploded, in a frame (FR-30, FR-65, game-window FR-38).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Impact {
     /// Position x of the point where the bullet stopped.
@@ -240,6 +246,10 @@ pub struct Impact {
     pub y: f64,
     /// The weapon that fired the bullet.
     pub kind: BulletKind,
+    /// Whether this is the explosion of a missile (FR-65, game-window
+    /// FR-38), with `x` and `y` the explosion point; `false` for a bullet
+    /// that stopped on a robot, or a shell or round on an obstacle.
+    pub explosion: bool,
 }
 
 /// What happened in one simulated frame, for the effects of the game window
@@ -248,8 +258,9 @@ pub struct Impact {
 pub struct Events {
     /// The shots fired in the frame, in ascending robot ID order.
     pub shots: Vec<Shot>,
-    /// The bullets that stopped on a robot or an obstacle in the frame. A
-    /// bullet that left the field is not listed.
+    /// The bullets that stopped on a robot or an obstacle and the missiles
+    /// that exploded in the frame. A bullet that left the field, or that
+    /// stopped on a missile, is not listed.
     pub impacts: Vec<Impact>,
     /// IDs of the robots that moved with boost in the frame (FR-23), in
     /// ascending order. A boosting robot that did not move is not listed.
@@ -265,6 +276,8 @@ enum Hit {
     /// The robot at this index.
     Robot(usize),
     Obstacle,
+    /// The missile at this index in the bullets (FR-66).
+    Missile(usize),
 }
 
 /// One match: create it with [`Match::new`], call [`Match::step`] until
@@ -533,35 +546,98 @@ impl Match {
 
     /// Step 4: moves every bullet and removes those that hit something, left
     /// the field or flew too long. Adds the damage per robot index to
-    /// `damage` (FR-30, FR-31, FR-56, FR-60).
+    /// `damage` (FR-30, FR-31, FR-56, FR-60, FR-65, FR-66).
     fn move_bullets(&mut self, damage: &mut [i32]) {
-        for mut bullet in std::mem::take(&mut self.bullets) {
-            self.steer_missile(&mut bullet);
-            let end = (
-                bullet.x + bullet.vx * FRAME_SECONDS,
-                bullet.y + bullet.vy * FRAME_SECONDS,
-            );
-            let Some((t, hit)) = self.first_hit(&bullet, end) else {
-                (bullet.x, bullet.y) = end;
-                bullet.age += 1;
-                let spent = bullet.kind == BulletKind::Missile && bullet.age >= MISSILE_LIFE;
-                if in_field(end) && !spent {
-                    self.bullets.push(bullet);
-                }
-                continue;
-            };
-            let (x, y) = (
-                bullet.x + (end.0 - bullet.x) * t,
-                bullet.y + (end.1 - bullet.y) * t,
-            );
-            let kind = bullet.kind;
-            self.events.impacts.push(Impact { x, y, kind });
-            if let Hit::Robot(index) = hit
-                && !self.shield_stops(index, x, y)
-            {
-                damage[index] += kind.damage();
+        // Bullets stay in place while the others move, so that a missile can
+        // be hit where it is at that moment (FR-66); `gone` marks the removed.
+        let mut gone = vec![false; self.bullets.len()];
+        for index in 0..self.bullets.len() {
+            if !gone[index] {
+                self.move_bullet(index, &mut gone, damage);
             }
         }
+        let mut gone = gone.into_iter();
+        self.bullets.retain(|_| !gone.next().unwrap_or(false));
+    }
+
+    /// Moves the bullet at `index` for one frame. Marks it, and a missile it
+    /// shot down, in `gone` when its flight ends.
+    fn move_bullet(&mut self, index: usize, gone: &mut [bool], damage: &mut [i32]) {
+        let mut bullet = self.bullets[index].clone();
+        self.steer_missile(&mut bullet);
+        let end = (
+            bullet.x + bullet.vx * FRAME_SECONDS,
+            bullet.y + bullet.vy * FRAME_SECONDS,
+        );
+        let Some((t, hit)) = self.first_hit(&bullet, end, gone) else {
+            (bullet.x, bullet.y) = end;
+            bullet.age += 1;
+            let spent = bullet.kind == BulletKind::Missile && bullet.age >= MISSILE_LIFE;
+            gone[index] = spent || !in_field(end);
+            // A missile that leaves the field does not explode (FR-65).
+            if spent && in_field(end) {
+                self.explode(end, damage);
+            }
+            self.bullets[index] = bullet;
+            return;
+        };
+        gone[index] = true;
+        let point = (
+            bullet.x + (end.0 - bullet.x) * t,
+            bullet.y + (end.1 - bullet.y) * t,
+        );
+        self.stop_bullet(bullet.kind, point, hit, gone, damage);
+    }
+
+    /// What follows when a bullet of `kind` stops at `point` on `hit`
+    /// (FR-30, FR-56, FR-65, FR-66).
+    fn stop_bullet(
+        &mut self,
+        kind: BulletKind,
+        point: (f64, f64),
+        hit: Hit,
+        gone: &mut [bool],
+        damage: &mut [i32],
+    ) {
+        let is_missile = kind == BulletKind::Missile;
+        match hit {
+            Hit::Missile(other) => {
+                gone[other] = true;
+                let missile = &self.bullets[other];
+                self.explode((missile.x, missile.y), damage);
+                if is_missile {
+                    self.explode(point, damage);
+                }
+            }
+            Hit::Obstacle if is_missile => self.explode(point, damage),
+            Hit::Obstacle => self.report_impact(point, kind, false),
+            Hit::Robot(index) => {
+                self.report_impact(point, kind, false);
+                if !self.shield_stops(index, point.0, point.1) {
+                    damage[index] += kind.damage();
+                }
+            }
+        }
+    }
+
+    /// A missile explodes at `point`: reports it and adds the blast damage
+    /// per robot index to `damage` (FR-65).
+    fn explode(&mut self, point: (f64, f64), damage: &mut [i32]) {
+        self.report_impact(point, BulletKind::Missile, true);
+        let blast = blast_damage(point.0, point.1, &self.robots);
+        for (total, blast) in damage.iter_mut().zip(blast) {
+            *total += blast;
+        }
+    }
+
+    /// Reports an impact of the frame to the window (game-window FR-38).
+    fn report_impact(&mut self, (x, y): (f64, f64), kind: BulletKind, explosion: bool) {
+        self.events.impacts.push(Impact {
+            x,
+            y,
+            kind,
+            explosion,
+        });
     }
 
     /// Turns a missile toward its target, if it has one (FR-58, FR-59).
@@ -588,8 +664,20 @@ impl Match {
 
     /// The first thing on the segment from `bullet` to `end`, with the
     /// fraction of the segment at which the bullet stops; an obstacle wins
-    /// against an equally near robot (FR-30).
-    fn first_hit(&self, bullet: &Bullet, end: (f64, f64)) -> Option<(f64, Hit)> {
+    /// against an equally near robot (FR-30), and both win against an
+    /// equally near missile (FR-66). `gone` marks the bullets already removed.
+    fn first_hit(&self, bullet: &Bullet, end: (f64, f64), gone: &[bool]) -> Option<(f64, Hit)> {
+        let solid = self.first_solid(bullet, end);
+        let nearest = solid.as_ref().map_or(f64::INFINITY, |(t, _)| *t);
+        match self.nearest_missile(bullet, end, gone) {
+            Some((t, index)) if t < nearest => Some((t, Hit::Missile(index))),
+            _ => solid,
+        }
+    }
+
+    /// The first robot or obstacle on the segment from `bullet` to `end`;
+    /// an obstacle wins against an equally near robot (FR-30).
+    fn first_solid(&self, bullet: &Bullet, end: (f64, f64)) -> Option<(f64, Hit)> {
         let start = (bullet.x, bullet.y);
         let obstacle = self
             .obstacles
@@ -603,6 +691,25 @@ impl Match {
             (_, Some(wall)) => Some((wall, Hit::Obstacle)),
             (None, None) => None,
         }
+    }
+
+    /// The first flying missile of another owner on the segment from
+    /// `bullet` to `end`, as (fraction of the segment, bullet index)
+    /// (FR-66, FR-67).
+    fn nearest_missile(
+        &self,
+        bullet: &Bullet,
+        end: (f64, f64),
+        gone: &[bool],
+    ) -> Option<(f64, usize)> {
+        let start = (bullet.x, bullet.y);
+        let hit = |m: &Bullet| segment_circle_hit(start, end, (m.x, m.y), MISSILE_RADIUS);
+        self.bullets
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| !gone[*i] && m.kind == BulletKind::Missile && m.owner != bullet.owner)
+            .filter_map(|(i, m)| hit(m).map(|t| (t, i)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// The first living robot other than the owner on the segment from
@@ -733,6 +840,20 @@ pub fn missile_target(x: f64, y: f64, owner: u32, robots: &[Robot]) -> Option<us
         // `min_by` keeps the first of equal distances: the lower ID.
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
+}
+
+/// The blast damage of a missile exploding at (`x`, `y`) (FR-65).
+///
+/// `robots` holds all robots. Returns the damage per robot index: 10 for
+/// every living robot whose center is at most 60 from the explosion point,
+/// the missile's owner included, and 0 for every other robot. A shield does
+/// not matter (FR-68).
+pub fn blast_damage(x: f64, y: f64, robots: &[Robot]) -> Vec<i32> {
+    let hit = |r: &Robot| r.is_alive() && (r.x - x).hypot(r.y - y) <= BLAST_RADIUS;
+    robots
+        .iter()
+        .map(|r| if hit(r) { BLAST_DAMAGE } else { 0 })
+        .collect()
 }
 
 /// Whether a strike of `striker` reaches `other` (FR-62).
@@ -1275,6 +1396,318 @@ mod tests {
             assert_eq!(game.events().impacts, Vec::new());
         }
         assert!(game.bullets().is_empty());
+    }
+
+    #[test]
+    fn ac_99_blast_damages_robots_within_60() {
+        let mut robots = [
+            robot_at(1, 60.0, 0.0),
+            robot_at(2, 0.0, -60.0),
+            robot_at(3, 0.0, 0.0),
+            robot_at(4, 60.01, 0.0),
+            robot_at(5, 10.0, 0.0),
+        ];
+        robots[4].destroyed_at = Some(3);
+        assert_eq!(blast_damage(0.0, 0.0, &robots), [10, 10, 10, 0, 0]);
+    }
+
+    #[test]
+    fn fr_65_blast_measures_from_the_explosion_point() {
+        // (336, 248) is exactly 60 from (300, 200); (337, 248) is farther.
+        let robots = [robot_at(1, 336.0, 248.0), robot_at(2, 337.0, 248.0)];
+        assert_eq!(blast_damage(300.0, 200.0, &robots), [10, 0]);
+    }
+
+    #[test]
+    fn fr_65_blast_without_robots_gives_no_damage() {
+        assert_eq!(blast_damage(0.0, 0.0, &[]), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn fr_68_blast_ignores_a_shield() {
+        let mut robots = [robot_at(1, 30.0, 0.0)];
+        robots[0].shield = true;
+        assert_eq!(blast_damage(0.0, 0.0, &robots), [10]);
+    }
+
+    /// A bullet of robot `owner` that has not moved yet.
+    fn bullet(kind: BulletKind, owner: u32, (x, y): (f64, f64), (vx, vy): (f64, f64)) -> Bullet {
+        Bullet {
+            x,
+            y,
+            vx,
+            vy,
+            kind,
+            owner,
+            age: 0,
+        }
+    }
+
+    /// The impacts of the last frame as (x, y, kind, explosion), rounded to
+    /// 6 decimals.
+    fn impacts(game: &Match) -> Vec<(f64, f64, BulletKind, bool)> {
+        let round = |v: f64| (v * 1e6).round() / 1e6;
+        let impacts = game.events().impacts.iter();
+        impacts
+            .map(|i| (round(i.x), round(i.y), i.kind, i.explosion))
+            .collect()
+    }
+
+    /// The HP of robot 1 and robot 2.
+    fn hp(game: &Match) -> (i32, i32) {
+        (game.robots()[0].hp, game.robots()[1].hp)
+    }
+
+    use BulletKind::{Cannon, MachineGun, Missile};
+
+    #[test]
+    fn fr_60_missile_explodes_after_its_60th_frame_where_it_is() {
+        // Too far from robot 2 at (500, 300) to turn: it flies straight on.
+        let mut game = idle_match(0.0);
+        let mut missile = bullet(Missile, 1, (980.0, 50.0), (-240.0, 0.0));
+        missile.age = 58;
+        game.bullets.push(missile);
+        game.step();
+        assert_eq!(game.bullets().len(), 1);
+        assert_eq!(impacts(&game), []);
+        game.step();
+        assert!(game.bullets().is_empty());
+        assert_eq!(impacts(&game), [(956.0, 50.0, Missile, true)]);
+        assert_eq!(hp(&game), (100, 100));
+    }
+
+    #[test]
+    fn fr_60_shell_does_not_explode_after_60_frames() {
+        let mut game = idle_match(0.0);
+        let mut shell = bullet(Cannon, 1, (980.0, 50.0), (-10.0, 0.0));
+        shell.age = 59;
+        game.bullets.push(shell);
+        game.step();
+        assert_eq!(game.bullets().len(), 1);
+        assert_eq!(impacts(&game), []);
+    }
+
+    #[test]
+    fn fr_65_timed_out_missile_damages_its_owner() {
+        // No target in sight; it ends at (112, 250), 51.4 from robot 1.
+        let mut game = idle_match(0.0);
+        let mut missile = bullet(Missile, 1, (100.0, 250.0), (240.0, 0.0));
+        missile.age = 59;
+        game.bullets.push(missile);
+        game.step();
+        assert_eq!(hp(&game), (90, 100));
+        assert_eq!(impacts(&game), [(112.0, 250.0, Missile, true)]);
+    }
+
+    #[test]
+    fn fr_65_missile_that_hits_a_robot_does_not_explode() {
+        let mut game = idle_match(0.0);
+        game.bullets
+            .push(bullet(Missile, 1, (470.0, 300.0), (240.0, 0.0)));
+        game.step();
+        // 25 of the hit, no 10 of a blast.
+        assert_eq!(hp(&game), (100, 75));
+        assert_eq!(impacts(&game), [(476.0, 300.0, Missile, false)]);
+    }
+
+    #[test]
+    fn fr_65_missile_that_leaves_the_field_does_not_explode() {
+        // It leaves at the left edge in its third frame, about 56 from
+        // robot 1, toward which it turns on the way.
+        let mut game = idle_match(0.0);
+        (game.robots[0].x, game.robots[0].y) = (40.0, 140.0);
+        game.bullets
+            .push(bullet(Missile, 2, (30.0, 100.0), (-240.0, 0.0)));
+        for _ in 0..5 {
+            game.step();
+            assert_eq!(impacts(&game), []);
+        }
+        assert!(game.bullets().is_empty());
+        assert_eq!(hp(&game), (100, 100));
+    }
+
+    #[test]
+    fn fr_66_machine_gun_bullet_shoots_down_a_missile() {
+        let mut game = idle_match(0.0);
+        // The bullet moves first: from x = 330 toward the missile at x = 300.
+        game.bullets
+            .push(bullet(MachineGun, 2, (330.0, 100.0), (-600.0, 0.0)));
+        game.bullets
+            .push(bullet(Missile, 1, (300.0, 100.0), (240.0, 0.0)));
+        game.step();
+        assert!(game.bullets().is_empty(), "{:?}", game.bullets());
+        // The missile explodes at its own position, not where the bullet stopped.
+        assert_eq!(impacts(&game), [(300.0, 100.0, Missile, true)]);
+        assert_eq!(hp(&game), (100, 100));
+    }
+
+    #[test]
+    fn fr_66_missile_that_already_moved_is_shot_down_where_it_is_now() {
+        let mut game = idle_match(0.0);
+        // The missile moves first, straight on (no robot within 400).
+        game.robots[1].x = 900.0;
+        game.bullets
+            .push(bullet(Missile, 1, (300.0, 100.0), (240.0, 0.0)));
+        game.bullets
+            .push(bullet(Cannon, 2, (335.0, 100.0), (-400.0, 0.0)));
+        game.step();
+        assert!(game.bullets().is_empty(), "{:?}", game.bullets());
+        assert_eq!(impacts(&game), [(312.0, 100.0, Missile, true)]);
+    }
+
+    #[test]
+    fn fr_66_bullet_misses_a_missile_more_than_8_away() {
+        let mut game = idle_match(0.0);
+        game.robots[1].x = 900.0;
+        game.bullets
+            .push(bullet(MachineGun, 2, (330.0, 108.5), (-600.0, 0.0)));
+        game.bullets
+            .push(bullet(Missile, 1, (300.0, 100.0), (240.0, 0.0)));
+        game.step();
+        assert_eq!(game.bullets().len(), 2);
+        assert_eq!(impacts(&game), []);
+    }
+
+    #[test]
+    fn fr_66_shot_down_missile_damages_robots_within_60() {
+        let mut game = idle_match(0.0);
+        // The missile of robot 2 is 50 from robot 1 at (100, 300), outside
+        // its circle; the shell of robot 1 starts inside the missile's circle.
+        game.bullets
+            .push(bullet(Cannon, 1, (145.0, 300.0), (400.0, 0.0)));
+        game.bullets
+            .push(bullet(Missile, 2, (150.0, 300.0), (-240.0, 0.0)));
+        game.step();
+        assert!(game.bullets().is_empty(), "{:?}", game.bullets());
+        assert_eq!(impacts(&game), [(150.0, 300.0, Missile, true)]);
+        assert_eq!(hp(&game), (90, 100));
+    }
+
+    #[test]
+    fn fr_66_missile_that_stops_on_a_missile_explodes_too() {
+        let mut game = idle_match(0.0);
+        // Both fly along y = 100; the first stops 8 before the second.
+        game.bullets
+            .push(bullet(Missile, 1, (292.0, 100.0), (240.0, 0.0)));
+        game.bullets
+            .push(bullet(Missile, 2, (308.0, 100.0), (-240.0, 0.0)));
+        game.robots[0].x = 900.0;
+        game.robots[0].y = 550.0;
+        game.robots[1].x = 900.0;
+        game.robots[1].y = 500.0;
+        game.step();
+        assert!(game.bullets().is_empty(), "{:?}", game.bullets());
+        let mut found = impacts(&game);
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(
+            found,
+            [(300.0, 100.0, Missile, true), (308.0, 100.0, Missile, true)]
+        );
+    }
+
+    #[test]
+    fn fr_66_robot_as_near_as_a_missile_counts() {
+        let mut game = idle_match(0.0);
+        // From x = 460 the shell meets the circle of robot 2 (center 500,
+        // radius 24) and of its missile (center 484, radius 8) at x = 476.
+        let (start, end) = ((460.0, 300.0), (480.0, 300.0));
+        assert_eq!(
+            segment_circle_hit(start, end, (500.0, 300.0), ROBOT_RADIUS),
+            segment_circle_hit(start, end, (484.0, 300.0), 8.0)
+        );
+        game.bullets.push(bullet(Cannon, 1, start, (400.0, 0.0)));
+        game.bullets
+            .push(bullet(Missile, 2, (484.0, 300.0), (-240.0, 0.0)));
+        game.step();
+        // The shell hits the robot; the missile flies on and does not explode.
+        assert_eq!(hp(&game), (100, 80));
+        assert_eq!(impacts(&game), [(476.0, 300.0, Cannon, false)]);
+        assert_eq!(game.bullets().len(), 1);
+        assert_eq!(game.bullets()[0].kind, Missile);
+    }
+
+    #[test]
+    fn fr_67_own_bullets_pass_through_own_missile() {
+        let mut game = idle_match(0.0);
+        game.bullets
+            .push(bullet(MachineGun, 1, (290.0, 100.0), (600.0, 0.0)));
+        game.bullets
+            .push(bullet(Cannon, 1, (295.0, 100.0), (400.0, 0.0)));
+        game.bullets
+            .push(bullet(Missile, 1, (296.0, 100.0), (240.0, 0.0)));
+        game.bullets
+            .push(bullet(Missile, 1, (300.0, 100.0), (240.0, 0.0)));
+        game.step();
+        assert_eq!(game.bullets().len(), 4);
+        assert_eq!(impacts(&game), []);
+    }
+
+    #[test]
+    fn fr_68_explosion_does_not_make_a_missile_nearby_explode() {
+        let mut game = idle_match(0.0);
+        let mut old = bullet(Missile, 1, (300.0, 100.0), (240.0, 0.0));
+        old.age = 59;
+        game.bullets.push(old);
+        game.bullets
+            .push(bullet(Missile, 1, (310.0, 100.0), (240.0, 0.0)));
+        game.bullets
+            .push(bullet(Missile, 2, (300.0, 130.0), (0.0, 240.0)));
+        game.step();
+        assert_eq!(game.bullets().len(), 2, "{:?}", game.bullets());
+        assert_eq!(game.events().impacts.len(), 1);
+        assert!(game.events().impacts[0].explosion);
+    }
+
+    /// The match of game-window AC-48: robot 1 at (100, 300) fires a missile
+    /// only in frame 0, robot 2 at (250, 300) does nothing, and an obstacle
+    /// stands between them.
+    fn obstacle_blast_match() -> Match {
+        let script = |name, source, id| Script::from_source(name, source, 0, id).expect("loads");
+        let start = |x| crate::arena::RobotStart {
+            x,
+            y: 300.0,
+            angle: 0.0,
+        };
+        let wall = Obstacle {
+            x: 200.0,
+            y: 250.0,
+            width: 20.0,
+            height: 100.0,
+        };
+        let arena = Arena {
+            obstacles: vec![wall],
+            robots: vec![start(100.0), start(250.0)],
+        };
+        let fire = "function update(input) return { missile = input.frame == 0 } end";
+        let idle = "function update() return {} end";
+        Match::new(
+            vec![script("one.lua", fire, 1), script("two.lua", idle, 2)],
+            arena,
+        )
+    }
+
+    #[test]
+    fn game_window_ac_48_missile_on_an_obstacle_is_reported_as_one_explosion() {
+        let mut game = obstacle_blast_match();
+        run_through(&mut game, 7);
+        assert_eq!(impacts(&game), []);
+        game.step();
+        assert_eq!(impacts(&game), [(200.0, 300.0, Missile, true)]);
+        // Battle FR-65: robot 2 is 50 from the explosion, robot 1 is 100.
+        assert_eq!(hp(&game), (100, 90));
+    }
+
+    #[test]
+    fn game_window_fr_38_shell_on_an_obstacle_is_not_an_explosion() {
+        let wall = Obstacle {
+            x: 310.0,
+            y: 250.0,
+            width: 40.0,
+            height: 100.0,
+        };
+        let mut game = effects_match(ONE_SHOT, 0.0, vec![wall]);
+        run_through(&mut game, 10);
+        assert_eq!(impacts(&game), [(310.0, 300.0, Cannon, false)]);
     }
 
     /// The match of game-window AC-41: robot 1 at (100, 300), controlled by

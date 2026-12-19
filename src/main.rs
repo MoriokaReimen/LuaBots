@@ -669,7 +669,11 @@ fn draw_impacts(playing: &Playing, sprites: &Sprites, view: &View) {
                 BulletKind::Cannon | BulletKind::Missile => &sprites.blast,
                 BulletKind::MachineGun => &sprites.spark,
             };
-            let side = hud::effect_size(impact.kind).1;
+            let side = if impact.explosion {
+                hud::missile_explosion_size()
+            } else {
+                hud::effect_size(impact.kind).1
+            };
             view.sprite(texture, impact.x, impact.y, side, (Some(picture), 0.0));
         }
     }

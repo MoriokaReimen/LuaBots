@@ -1165,13 +1165,22 @@ fn ac_85_shield_stops_a_missile_on_the_front() {
 }
 
 #[test]
-fn ac_86_missile_is_removed_after_its_200th_frame() {
+fn ac_86_missile_explodes_after_its_60th_frame_on_its_owner() {
+    let luas = ["missile-life-probe.lua", "idle.lua"];
+    let stderr = "robot 1: frame 60: 1 0";
     check_line_and_stderr(
         "orbit.layout",
-        &["missile-life-probe.lua", "idle.lua"],
+        &luas,
+        "robot 1",
+        "robot 1: hp=90 x=400.00 y=300.00 angle=0.00",
+        stderr,
+    );
+    check_line_and_stderr(
+        "orbit.layout",
+        &luas,
         "robot 2",
         "robot 2: hp=100 x=400.00 y=400.00 angle=0.00",
-        "robot 1: frame 200: 1 0",
+        stderr,
     );
 }
 
@@ -1245,5 +1254,69 @@ fn ac_93_values_other_than_true_do_not_count() {
         &["truthy-keys.lua", "idle.lua"],
         "robot 2",
         "robot 2: hp=100 x=170.00 y=300.00 angle=0.00",
+    );
+}
+
+// --- Missile explosions ---
+
+#[test]
+fn ac_94_missile_exploding_on_an_obstacle_deals_blast_damage() {
+    check_line(
+        "blast.layout",
+        &["missile-once.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=90 x=250.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_94_shell_on_an_obstacle_deals_no_blast_damage() {
+    check_line(
+        "blast.layout",
+        &["cannon-once.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=100 x=250.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_95_shield_does_not_reduce_blast_damage() {
+    check_line(
+        "blast.layout",
+        &["missile-once.lua", "shield-always.lua"],
+        "robot 2",
+        "robot 2: hp=90 x=250.00 y=300.00 angle=0.00",
+    );
+}
+
+/// The `result`, `robot 1` and `robot 2` lines of a face-off in which no
+/// bullet reaches a robot (AC-96, AC-97).
+fn check_untouched_face_off(luas: &[&str]) {
+    for (prefix, line) in [
+        ("result: ", "result: draw 1 2"),
+        ("robot 1", "robot 1: hp=100 x=100.00 y=300.00 angle=0.00"),
+        ("robot 2", "robot 2: hp=100 x=500.00 y=300.00 angle=3.14"),
+    ] {
+        check_line("face-off.layout", luas, prefix, line);
+    }
+}
+
+#[test]
+fn ac_96_shell_shoots_down_a_missile() {
+    check_untouched_face_off(&["missile-once.lua", "cannon-once.lua"]);
+}
+
+#[test]
+fn ac_97_missiles_shoot_each_other_down() {
+    check_untouched_face_off(&["missile-once.lua", "missile-once.lua"]);
+}
+
+#[test]
+fn ac_98_own_bullet_passes_through_own_missile() {
+    check_line(
+        "duel.layout",
+        &["missile-then-mg.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=73 x=500.00 y=300.00 angle=0.00",
     );
 }

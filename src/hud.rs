@@ -259,6 +259,14 @@ pub fn effect_size(kind: BulletKind) -> (f64, f64) {
     }
 }
 
+/// The side of the square an explosion of a missile is drawn as (FR-40).
+///
+/// Returns the side in field units: 120, twice the blast radius of Battle
+/// FR-65, so the picture covers the blast.
+pub fn missile_explosion_size() -> f64 {
+    120.0
+}
+
 /// The center of a boost flame (FR-41).
 ///
 /// (`x`, `y`) is the center of the boosting robot and `angle` its heading in
@@ -430,6 +438,11 @@ mod tests {
     fn fr_15_bullet_angle_of_a_diagonal_flight() {
         assert!((bullet_angle(300.0, 300.0) - PI / 4.0).abs() < 1e-6);
         assert!((bullet_angle(-300.0, -300.0) + 0.75 * PI).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fr_40_missile_explosion_size_of_ac_48() {
+        assert_eq!(missile_explosion_size(), 120.0);
     }
 
     #[test]
