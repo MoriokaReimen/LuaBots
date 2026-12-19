@@ -1,0 +1,45 @@
+-- Fires only the cannon, aimed ahead of the nearest enemy in view so that the shell and the enemy meet.
+-- Stands still while that enemy is farther than 250, drives away from it when it is nearer, and turns on the spot to search.
+local SHELL_SPEED = 400 -- of a cannon shell, per second
+
+-- The nearest enemy in view and its distance; nil when no enemy is in view
+local function nearest(me, enemies)
+  local target, best = nil, math.huge
+  for _, e in ipairs(enemies) do
+    local d = math.sqrt((e.x - me.x) ^ 2 + (e.y - me.y) ^ 2)
+    if d < best then target, best = e, d end
+  end
+  return target, best
+end
+
+-- The `turn` value that points the hull at the field direction `angle` (radians); the game limits it to -100..100
+local function turn_toward(me, angle)
+  local diff = (angle - me.angle + math.pi) % (2 * math.pi) - math.pi -- into -pi..pi
+  return diff / (math.pi / 20) * 100
+end
+
+-- The field direction (radians) in which a shell fired now meets `e`, if `e` keeps its velocity:
+-- the time t solves |p + v t| = SHELL_SPEED * t. A robot is slower than a shell, so t exists.
+local function lead(me, e)
+  local px, py = e.x - me.x, e.y - me.y
+  local a = e.vx ^ 2 + e.vy ^ 2 - SHELL_SPEED ^ 2
+  local b = 2 * (px * e.vx + py * e.vy)
+  local t = (-b - math.sqrt(b * b - 4 * a * (px * px + py * py))) / (2 * a)
+  return math.atan(py + e.vy * t, px + e.vx * t)
+end
+
+function update(input)
+  local me = input.self
+  local target, dist = nearest(me, input.enemies)
+  if not target then return { turn = 50 } end -- search on the spot
+
+  local aim = math.deg(lead(me, target)) -- degrees, like input.self.turret
+  local out = { aim = aim, cannon = math.abs((me.turret - aim + 180) % 360 - 180) < 3 }
+  if dist < 250 then
+    -- Robots cannot drive backward: turn away, and drive once the hull points away from the enemy
+    local away = math.atan(me.y - target.y, me.x - target.x)
+    out.turn = turn_toward(me, away)
+    out.throttle = math.cos(away - me.angle) > 0 and 100 or 0
+  end
+  return out
+end

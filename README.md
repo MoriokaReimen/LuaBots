@@ -9,7 +9,7 @@ cargo run --release -- [--seed <N>]
 ```
 
 The game opens with a Welcome Page. `Start Game` opens the code editor, and `Play` starts a match:
-your robot (blue) against fifteen robots that run the five sample bots in `bots/` (red).
+your robot (blue) against fifteen robots that run the ten sample bots in `bots/` (red).
 Press Escape in a match to go back to the editor; press Escape there to quit.
 The same `--seed` gives the same arena.
 

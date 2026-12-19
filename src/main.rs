@@ -33,18 +33,24 @@ const BANNER_SIZE: u16 = 96;
 /// first entry is the player's template; a match uses the editor's code
 /// instead.
 const BOTS: [(&str, &str); 16] = {
-    let [a, b, c, d, e] = ENEMIES;
+    let [a, b, c, d, e, f, g, h, i, j] = ENEMIES;
     let player = (editor::FILE_NAME, editor::TEMPLATE);
-    [player, a, b, c, d, e, a, b, c, d, e, a, b, c, d, e]
+    [player, a, b, c, d, e, f, g, h, i, j, a, b, c, d, e]
 };
 
-/// The five enemy files, which the fifteen enemies use in turn (FR-29).
-const ENEMIES: [(&str, &str); 5] = [
+/// The ten enemy files: IDs 2 to 11 use one each, and IDs 12 to 16 the first
+/// five again (FR-29).
+const ENEMIES: [(&str, &str); 10] = [
     ("hunter.lua", include_str!("../bots/hunter.lua")),
     ("patrol.lua", include_str!("../bots/patrol.lua")),
     ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
     ("ace.lua", include_str!("../bots/ace.lua")),
     ("combat.lua", include_str!("../bots/combat.lua")),
+    ("brawler.lua", include_str!("../bots/brawler.lua")),
+    ("sniper.lua", include_str!("../bots/sniper.lua")),
+    ("rocketeer.lua", include_str!("../bots/rocketeer.lua")),
+    ("turtle.lua", include_str!("../bots/turtle.lua")),
+    ("skirmisher.lua", include_str!("../bots/skirmisher.lua")),
 ];
 
 /// Opens the game window: write a robot in Lua and fight fifteen built-in robots.
@@ -834,19 +840,19 @@ fn draw_texts(game: &Match, seed: u64, view: &View) {
 mod tests {
     use super::*;
 
-    /// The file names of FR-29 in ID order.
-    fn expected_names() -> Vec<&'static str> {
-        let enemies = [
-            "hunter.lua",
-            "patrol.lua",
-            "sitting-duck.lua",
-            "ace.lua",
-            "combat.lua",
-        ];
-        let mut names = vec!["player.lua"];
-        names.extend(enemies.iter().cycle().take(15));
-        names
-    }
+    /// File name and code of the ten enemy files of FR-29, in ID order.
+    const FILES: [(&str, &str); 10] = [
+        ("hunter.lua", include_str!("../bots/hunter.lua")),
+        ("patrol.lua", include_str!("../bots/patrol.lua")),
+        ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
+        ("ace.lua", include_str!("../bots/ace.lua")),
+        ("combat.lua", include_str!("../bots/combat.lua")),
+        ("brawler.lua", include_str!("../bots/brawler.lua")),
+        ("sniper.lua", include_str!("../bots/sniper.lua")),
+        ("rocketeer.lua", include_str!("../bots/rocketeer.lua")),
+        ("turtle.lua", include_str!("../bots/turtle.lua")),
+        ("skirmisher.lua", include_str!("../bots/skirmisher.lua")),
+    ];
 
     #[test]
     fn ac_38_built_in_robots_are_16() {
@@ -856,26 +862,33 @@ mod tests {
     #[test]
     fn ac_38_built_in_file_names_in_id_order() {
         let names: Vec<&str> = BOTS.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, expected_names());
+        let expected = [
+            "player.lua",
+            "hunter.lua",
+            "patrol.lua",
+            "sitting-duck.lua",
+            "ace.lua",
+            "combat.lua",
+            "brawler.lua",
+            "sniper.lua",
+            "rocketeer.lua",
+            "turtle.lua",
+            "skirmisher.lua",
+            "hunter.lua",
+            "patrol.lua",
+            "sitting-duck.lua",
+            "ace.lua",
+            "combat.lua",
+        ];
+        assert_eq!(names, expected);
     }
 
     #[test]
     fn fr_29_each_enemy_has_the_code_of_its_file() {
-        let codes = [
-            include_str!("../bots/hunter.lua"),
-            include_str!("../bots/patrol.lua"),
-            include_str!("../bots/sitting-duck.lua"),
-            include_str!("../bots/ace.lua"),
-            include_str!("../bots/combat.lua"),
-        ];
         assert_eq!(BOTS.len(), 16);
-        for (index, (name, code)) in BOTS.iter().enumerate().skip(1) {
-            assert_eq!(
-                *code,
-                codes[(index - 1) % 5],
-                "robot {} ({name})",
-                index + 1
-            );
+        // IDs 2 to 11 use the ten files, IDs 12 to 16 the first five again.
+        for (index, bot) in BOTS.iter().enumerate().skip(1) {
+            assert_eq!(*bot, FILES[(index - 1) % 10], "robot {}", index + 1);
         }
     }
 
