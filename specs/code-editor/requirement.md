@@ -3,7 +3,7 @@ type: Requirement
 title: Code editor
 description: Edit the player's Lua code with syntax highlighting and automatic formatting inside the game window, build, save and load it, and start a match with it.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T09:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T12:00:00Z" }
 ---
 
 # Code editor
@@ -13,7 +13,8 @@ The Code editor is the screen of the [Game window](../game-window/requirement.md
 Its buttons test the code, save it to a file, load it back and start a match with it.
 
 Abbreviations: FR (functional requirement), AC (acceptance criterion), ID (identifier), UTF-8 (the text encoding of the file).
-"The code" is the text in the edit area. "The file" is `player.lua` in the directory from which `luabots` was started.
+"The code" is the text in the edit area. "The start directory" is the directory from which `luabots` was started.
+"The file" is the file from which `Load` read the code last; until a `Load` succeeds it is `player.lua` in the start directory. "The file name" is the name of the file without its directory.
 "The cursor" is the place in the code where typed text goes; places are counted in characters from 0, the start of the code.
 "Whitespace" is a space, a tab, a carriage return or a line break.
 
@@ -23,15 +24,17 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), ID (ident
 - FR-1: The Code editor screen shows, from top to bottom: one row with the buttons `Build`, `Save`, `Load` and `Play` in this order, the edit area, and one status line. The edit area fills the window between the button row and the status line.
 - FR-2: The edit area edits the code as text of several lines. Typing a character inserts it at the cursor, Enter starts a new line and Tab inserts two spaces. Backspace removes the character before the cursor and Delete the character after it. Left and Right move the cursor by one character. Up and Down move it to the same column of the line above or below, or to the end of that line when it is shorter; Up on the first line and Down on the last line do nothing. Home and End move the cursor to the start and the end of its line. A key that is held down repeats.
 - FR-3: The status line is empty when the command starts. After that it shows the message of the button used last.
-- FR-4: When the command starts, the code is the content of the file if it can be read as UTF-8 text. Otherwise the code is the template of Game window FR-29.
+- FR-4: When the command starts, the code is the content of `player.lua` in the start directory if it can be read as UTF-8 text. Otherwise the code is the template of Game window FR-29.
 - FR-5: The code stays as it is while a match runs and is shown again when the player comes back from the match.
 
 ### Buttons
 - FR-6: `Build` loads the code as Battle FR-5 to FR-9 load a Lua file that was given as `player.lua`, for robot ID 1 and the seed of the run. `update` is not called. On success the status line shows `build ok`. On failure it shows `player.lua: <message>`, with the message of Battle FR-7 to FR-9. A message that itself starts with `player.lua:` and a line number (a syntax error or an `error` call) is shown as it is, without a second `player.lua: ` before it.
-- FR-7: `Save` writes the code to the file, replacing it without asking. On success the status line shows `saved player.lua`. When the file cannot be written it shows `error: player.lua: cannot write file`.
-- FR-8: `Load` replaces the code with the content of the file, without asking, puts the cursor at the start of the code and forgets the changes of FR-13. On success the status line shows `loaded player.lua`. When the file cannot be read as UTF-8 text, the code stays as it is and the status line shows `error: player.lua: cannot read file`.
+- FR-7: `Save` writes the code to the file, replacing it without asking. On success the status line shows `saved <file name>`. When the file cannot be written it shows `error: <file name>: cannot write file`.
+- FR-8: When the player chooses a file in the dialog of FR-20, `Load` replaces the code with the content of the chosen file, without asking, puts the cursor at the start of the code and forgets the changes of FR-13. The chosen file becomes the file, and the status line shows `loaded <file name>`. When the chosen file cannot be read as UTF-8 text, the code and the file stay as they are and the status line shows `error: <name>: cannot read file`, where `<name>` is the name of the chosen file without its directory.
 - FR-9: `Play` does what `Build` does. On failure the status line shows the failure message of FR-6 and the Code editor stays. On success a match starts in which the code controls the player's robot (Game window FR-29). `Play` does not save the code.
-- FR-10: The status messages name the file as `player.lua`, whatever the directory is.
+- FR-10: The status messages of `Save` and `Load` name a file without its directory. The messages of `Build` and `Play` name the code `player.lua`, whatever the file is.
+- FR-20: `Load` opens the dialog of the operating system for opening one file. The dialog starts in the start directory and offers the filter `Lua` for files that end with `.lua`. The window does not react while the dialog is open.
+- FR-21: When the player closes the dialog without choosing a file, the code, the file and the status line stay as they are.
 
 ### Selection, clipboard and undo
 - FR-11: Shift together with an arrow key, Home or End moves the cursor and selects the code between the place where the selection began and the cursor. Pressing the mouse button in the edit area puts the cursor at the character place nearest to the pointer; dragging with the button held selects from there to the pointer. Ctrl+A selects the whole code and puts the cursor at its end. Moving the cursor without Shift, or a mouse press, ends the selection. The selected code has a different background.
@@ -62,9 +65,11 @@ ACs marked "manual" need a display and a person.
 - AC-3 (FR-6): Building the code `x = (` gives a single line that starts with `player.lua:1:`.
 - AC-4 (FR-6): Building the code `while true do end` gives `player.lua: instruction limit exceeded`.
 - AC-5 (FR-6): Building the code `calls = 0 function update(input) error("called") end` gives `build ok`.
-- AC-6 (FR-7, FR-8, FR-10): In an empty directory, saving the code `function update() return {} end` gives `saved player.lua` and a file `player.lua` with exactly that content; loading then gives `loaded player.lua` and that code.
-- AC-7 (FR-7): Saving into a directory that does not exist gives `error: player.lua: cannot write file`.
-- AC-8 (FR-8): Loading in a directory without `player.lua` gives `error: player.lua: cannot read file`. The same message is given when `player.lua` holds the two bytes `FF FE`.
+- AC-6 (FR-7, FR-8, FR-10): In an empty directory, saving the code `function update() return {} end` to the file `player.lua` of that directory gives `saved player.lua` and a file `player.lua` with exactly that content; loading that file then gives `loaded player.lua` and that code.
+- AC-7 (FR-7): Saving to the file `player.lua` of a directory that does not exist gives `error: player.lua: cannot write file`.
+- AC-8 (FR-8): Loading a file `player.lua` that does not exist gives `error: player.lua: cannot read file`. The same message is given when `player.lua` holds the two bytes `FF FE`.
+- AC-21 (FR-7, FR-8, FR-10): In a directory with a file `hunter.lua` that holds `function update() return {} end`, loading that file gives `loaded hunter.lua` and that code. Saving the code `x = 1` to that file then gives `saved hunter.lua`, the file `hunter.lua` holds exactly `x = 1`, and the directory has no `player.lua`. Loading a file `missing.lua` that does not exist gives `error: missing.lua: cannot read file`.
+- AC-22 (FR-8, FR-20, FR-21, manual): In the game, press `Load` and see the file dialog open in the start directory; close it without a choice and see the code and the status line unchanged. Press `Load` again, choose another `.lua` file and see its code and `loaded <file name>`; change the code, press `Save` and see `saved <file name>` and the change in that file, while `player.lua` is unchanged.
 - AC-9 (FR-4): The start code is the content of `player.lua` when the directory has that file, and the template when it has none or when the file holds the two bytes `FF FE`.
 - AC-11 (FR-2): With the code `abcdef`, a line break, `ab`, a line break, `abcdef` and the cursor at 5, Down puts the cursor at 9, a second Down at 12, End at 16 and Home at 10. With the cursor at 0, typing `x`, Enter and Tab gives the code `x`, a line break, two spaces and then the old code, and the cursor at 4.
 - AC-12 (FR-11, FR-12): With the code `hello world` and the cursor at 0, Shift+Right twice and then cut gives the clipboard text `he`, the code `llo world` and the cursor at 0. With the code `hello world`, select all and then typing `x` gives the code `x` and the cursor at 1. With the code `abc` and the characters from 1 to 2 selected, Backspace gives `ac` and the cursor at 1. Pasting the text `a`, carriage return, line break, `b` into empty code gives `a`, a line break, `b`.
@@ -83,7 +88,7 @@ ACs marked "manual" need a display and a person.
 - Highlighting of names of the standard library or of the robot's input, and of matching brackets.
 - Settings for the formatter, a button to format, and a way to turn the automatic format off.
 - Automatic indentation on Enter, moving by words (Ctrl+arrows), Page Up and Page Down, selecting a word by double click, and several typed characters as one undo step.
-- Choosing a file name, several save slots, a file dialog.
+- Choosing the file for `Save` (a "save as" dialog), and several save slots.
 - A warning about unsaved changes on `Load`, `Play` or when the game ends.
 - Characters outside ASCII (American Standard Code for Information Interchange): they are kept in the file, but the built-in font cannot draw them.
 - Showing `print` output or runtime errors of a match inside the window.
