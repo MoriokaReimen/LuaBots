@@ -588,8 +588,8 @@ mod tests {
 
     #[test]
     fn fr_34_weapon_rows_with_ammunition_of_ac_19() {
-        let row = weapon_row(BulletKind::MachineGun, 12, 0);
-        assert_row(&row, 0.6, "12/20", false);
+        let row = weapon_row(BulletKind::MachineGun, 24, 0);
+        assert_row(&row, 0.6, "24/40", false);
         assert_row(&weapon_row(BulletKind::Cannon, 5, 0), 1.0, "5/5", false);
     }
 
@@ -605,8 +605,8 @@ mod tests {
     fn fr_34_fire_interval_wait_is_not_a_reload() {
         // Ammunition left: the wait between two shots does not change the row.
         assert_row(&weapon_row(BulletKind::Cannon, 4, 99), 0.8, "4/5", false);
-        let row = weapon_row(BulletKind::MachineGun, 1, 20);
-        assert_row(&row, 0.05, "1/20", false);
+        let row = weapon_row(BulletKind::MachineGun, 1, 4);
+        assert_row(&row, 0.025, "1/40", false);
     }
 
     #[test]

@@ -3,7 +3,7 @@ type: Requirement
 title: Battle
 description: Run one match between 2 to 16 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T18:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T19:00:00Z" }
 ---
 
 # Battle
@@ -73,10 +73,10 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 
   | | cannon | machine_gun |
   |---|---|---|
-  | Damage | 20 | 4 |
+  | Damage | 20 | 2 |
   | Bullet speed | 400 per second (20 per frame) | 600 per second (30 per frame) |
-  | Fire interval | 100 frames | 20 frames |
-  | Magazine | 5 | 20 |
+  | Fire interval | 100 frames | 5 frames |
+  | Magazine | 5 | 40 |
   | Reload | 300 frames | 200 frames |
 - FR-26: After a shot in frame f that leaves ammunition in the magazine, the weapon is next ready in frame f + (fire interval).
 - FR-27: After the shot in frame f that empties the magazine, the weapon is next ready in frame f + (reload), and the magazine is full again from that frame. Until then its ammunition is 0.
@@ -186,9 +186,9 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
   robot 1: hp=100 x=100.00 y=300.00 angle=0.00
   robot 2: hp=80 x=500.00 y=300.00 angle=0.00
   ```
-- AC-32 (FR-25): Given `duel.layout`, `both-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=76 x=500.00 y=300.00 angle=0.00`.
+- AC-32 (FR-25): Given `duel.layout`, `both-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=78 x=500.00 y=300.00 angle=0.00`.
 - AC-33 (FR-26): Given `duel.layout`, `cannon-150.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=60 x=500.00 y=300.00 angle=0.00`.
-- AC-34 (FR-26): Given `duel.layout`, `mg-50.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=88 x=500.00 y=300.00 angle=0.00`.
+- AC-34 (FR-26): Given `duel.layout`, `mg-50.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=80 x=500.00 y=300.00 angle=0.00`.
 - AC-35 (FR-27, FR-29, FR-32, FR-41): Given `three-in-line.layout`, `cannon-always.lua`, `idle.lua`, `idle.lua`, then stdout is:
   ```text
   seed: 0
@@ -201,13 +201,13 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-36 (FR-27, FR-41): Given `duel.layout`, `mg-always.lua`, `idle.lua`, then stdout is:
   ```text
   seed: 0
-  frames: 673
+  frames: 453
   result: win 1
   robot 1: hp=100 x=100.00 y=300.00 angle=0.00
-  robot 2: destroyed at frame 672
+  robot 2: destroyed at frame 452
   ```
 - AC-37 (FR-26, FR-40): Given `duel.layout`, `cannon-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 4 99`.
-- AC-38 (FR-27, FR-40): Given `far.layout`, `mg-reload-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 580: 0 199 20 0` (ammunition and wait seen in frame 381, then in frame 580).
+- AC-38 (FR-27, FR-40): Given `far.layout`, `mg-reload-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 395: 0 199 40 0` (ammunition and wait seen in frame 196, then in frame 395).
 - AC-39 (FR-30): Given `blocked-shot.layout`, `cannon-once.lua`, `idle.lua`, then the `result` line is `result: draw 1 2`.
 - AC-40 (FR-28, FR-42): Given `face-off.layout`, `cannon-always.lua`, `cannon-always.lua`, then stdout is:
   ```text
@@ -231,7 +231,7 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-49 (FR-39): Given `duel.layout`, `wrong-types.lua`, `idle.lua`, then stdout is the idle report.
 - AC-50 (FR-39): Given `duel.layout`, `not-a-table.lua`, `idle.lua`, then stdout is the idle report.
 - AC-51 (FR-40): Given `duel.layout`, `mutate.lua`, `idle.lua`, then stdout is the idle report.
-- AC-52 (FR-40): Given `duel.layout`, `self-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: 1 100.00 300.00 0.00 0.00 0.00 100 100.0 5 0 20 0`.
+- AC-52 (FR-40): Given `duel.layout`, `self-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 0: 1 100.00 300.00 0.00 0.00 0.00 100 100.0 5 0 40 0`.
 - AC-53 (FR-40): Given `duel.layout`, `top-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 3: 3 1920 1440 400`.
 - AC-54 (FR-40, FR-44): Given `duel.layout`, `enemy-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 2 500.00 300.00 0.00 0.00 0.00 100`.
 - AC-55 (FR-44): Given `far.layout`, `enemy-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: none`.

@@ -496,7 +496,7 @@ fn ac_32_both_weapons_fire_in_one_frame() {
         "duel.layout",
         &["both-once.lua", "idle.lua"],
         "robot 2:",
-        "robot 2: hp=76 x=500.00 y=300.00 angle=0.00",
+        "robot 2: hp=78 x=500.00 y=300.00 angle=0.00",
     );
 }
 
@@ -516,7 +516,7 @@ fn ac_34_machine_gun_fire_interval() {
         "duel.layout",
         &["mg-50.lua", "idle.lua"],
         "robot 2:",
-        "robot 2: hp=88 x=500.00 y=300.00 angle=0.00",
+        "robot 2: hp=80 x=500.00 y=300.00 angle=0.00",
     );
 }
 
@@ -540,10 +540,10 @@ fn ac_36_machine_gun_reload_and_win() {
         "duel.layout",
         &["mg-always.lua", "idle.lua"],
         "seed: 0\n\
-frames: 673\n\
+frames: 453\n\
 result: win 1\n\
 robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
-robot 2: destroyed at frame 672\n",
+robot 2: destroyed at frame 452\n",
     );
 }
 
@@ -561,7 +561,7 @@ fn ac_38_machine_gun_reload_state() {
     check_stderr(
         "far.layout",
         &["mg-reload-probe.lua", "idle.lua"],
-        &["robot 1: frame 580: 0 199 20 0"],
+        &["robot 1: frame 395: 0 199 40 0"],
     );
 }
 
@@ -694,7 +694,7 @@ fn ac_52_input_self() {
     check_stderr(
         "duel.layout",
         &["self-probe.lua", "idle.lua"],
-        &["robot 1: frame 0: 1 100.00 300.00 0.00 0.00 0.00 100 100.0 5 0 20 0"],
+        &["robot 1: frame 0: 1 100.00 300.00 0.00 0.00 0.00 100 100.0 5 0 40 0"],
     );
 }
 
