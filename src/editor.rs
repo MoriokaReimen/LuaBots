@@ -2,8 +2,13 @@
 //! and FR-6 to FR-10): building the player's code and saving and loading its
 //! file. The window code only shows what these functions return.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::path::Path;
+
+// The browser storage in the place of the files (Web version FR-5 to FR-7).
+#[cfg(target_arch = "wasm32")]
+use luabots_web as fs;
 
 use crate::script::Script;
 

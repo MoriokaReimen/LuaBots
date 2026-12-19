@@ -1,0 +1,6 @@
+[package]
+name = "luabots-web"
+version = "0.1.0"
+edition = "2024"
+description = "What the web version of LuaBots needs from the browser, behind safe functions"
+license = "MIT"

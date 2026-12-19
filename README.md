@@ -20,6 +20,23 @@ To run a match between any 2 to 16 Lua files without a window:
 cargo run --release --bin luabots-sim -- bots/hunter.lua bots/patrol.lua bots/sitting-duck.lua
 ```
 
+## Web version
+
+The game also runs in a web browser. To build the page and open it at <http://localhost:8000>, get
+[WASI SDK 34](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34), then:
+
+```sh
+rustup target add wasm32-unknown-unknown
+WASI_SDK_PATH=<directory of the SDK> web/build.sh
+python3 -m http.server --directory target/web
+node web/test.mjs # tests the page in headless Chromium; needs Node 22
+```
+
+In the browser, `Save` and `Load` use the storage of the browser instead of a file.
+
+Every push to `master` builds, tests and publishes the page on GitHub Pages (`.github/workflows/pages.yml`).
+This needs one setting in the repository on GitHub: Settings > Pages > Source: GitHub Actions.
+
 ## Write a bot
 
 A bot is a Lua file that defines `update(input)` and returns what the robot does in the next frame (0.05 seconds):

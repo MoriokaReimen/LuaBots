@@ -9,7 +9,6 @@ mod edit_area;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use luabots::arena::{self, FIELD_HEIGHT, FIELD_WIDTH, ROBOT_RADIUS};
@@ -18,6 +17,7 @@ use luabots::battle::{
 };
 use luabots::script::Script;
 use luabots::{editor, hud};
+use macroquad::miniquad::date;
 use macroquad::prelude::*;
 
 use crate::edit_area::EditArea;
@@ -247,7 +247,7 @@ impl View {
 }
 
 fn main() -> ExitCode {
-    let seed = Args::parse().seed.unwrap_or_else(clock_seed);
+    let seed = Args::parse().seed.unwrap_or_else(|| seed_at(date::now()));
     println!("seed: {seed}");
     let conf = Conf {
         window_title: "LuaBots".to_string(),
@@ -263,11 +263,16 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// A seed from the system clock (FR-4): nanoseconds since the Unix epoch.
-fn clock_seed() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_nanos() as u64)
+/// The seed made from the time `seconds` after the Unix epoch (FR-4, Web
+/// version FR-4): the time in nanoseconds, 0 for a time before the epoch.
+fn seed_at(seconds: f64) -> u64 {
+    (seconds * 1e9) as u64
+}
+
+/// Whether Escape ends the command in this frame (FR-27); a web page has
+/// nothing to end (Web version FR-8).
+fn escape_ends() -> bool {
+    !cfg!(target_arch = "wasm32") && is_key_pressed(KeyCode::Escape)
 }
 
 /// The screen the window shows (FR-24).
@@ -420,7 +425,7 @@ fn welcome(picture: &Picture) -> Option<Screen> {
     draw_texture_ex(texture, center - width / 2.0, top, WHITE, params);
     centered_text("LuaBots", center, top + height / 6.0, 40.0 * scale);
     let start = button("Start Game", center, top + height * 0.75, 16.0 * scale);
-    if is_key_pressed(KeyCode::Escape) {
+    if escape_ends() {
         None
     } else if start || is_key_pressed(KeyCode::Enter) {
         Some(Screen::Editor)
@@ -458,7 +463,7 @@ impl Code {
         draw_rectangle(0.0, row + height, screen_width(), 2.0, CYAN);
         let baseline = screen_height() - size / 2.0;
         shadowed_text(&self.status, size / 2.0, baseline, size, WHITE);
-        if is_key_pressed(KeyCode::Escape) {
+        if escape_ends() {
             return None;
         }
         match clicked {
@@ -477,12 +482,7 @@ impl Code {
     /// dialog; nothing changes on cancel, and the code and the file stay when
     /// the chosen file cannot be read.
     fn load(&mut self) {
-        // Absolute, because the dialog may not resolve `.` from this process.
-        let start = std::env::current_dir().unwrap_or_default();
-        let dialog = rfd::FileDialog::new()
-            .add_filter("Lua", &["lua"])
-            .set_directory(start);
-        let Some(path) = dialog.pick_file() else {
+        let Some(path) = pick_file() else {
             return;
         };
         self.status = match editor::load(&path) {
@@ -511,6 +511,24 @@ impl Code {
             }
         }
     }
+}
+
+/// The file chosen in the dialog of `Load` (Code editor FR-20), `None` on
+/// cancel.
+#[cfg(not(target_arch = "wasm32"))]
+fn pick_file() -> Option<PathBuf> {
+    // Absolute, because the dialog may not resolve `.` from this process.
+    let start = std::env::current_dir().unwrap_or_default();
+    let dialog = rfd::FileDialog::new()
+        .add_filter("Lua", &["lua"])
+        .set_directory(start);
+    dialog.pick_file()
+}
+
+/// The only file of the browser storage, without a dialog (Web version FR-6).
+#[cfg(target_arch = "wasm32")]
+fn pick_file() -> Option<PathBuf> {
+    Some(PathBuf::from(editor::FILE_NAME))
 }
 
 /// The status line of a build `result` (Code editor FR-6).
@@ -935,6 +953,25 @@ mod tests {
         for (index, bot) in BOTS.iter().enumerate().skip(1) {
             assert_eq!(*bot, FILES[(index - 1) % 10], "robot {}", index + 1);
         }
+    }
+
+    #[test]
+    fn web_version_ac_9_seed_is_the_time_in_nanoseconds() {
+        assert_eq!(seed_at(1.5), 1_500_000_000);
+    }
+
+    #[test]
+    fn web_version_fr_4_seed_is_0_at_and_before_the_epoch() {
+        assert_eq!(seed_at(0.0), 0);
+        assert_eq!(seed_at(-1.5), 0);
+    }
+
+    #[test]
+    fn web_version_fr_4_seeds_of_today_differ_after_one_millisecond() {
+        // 2026-12-19; the number of nanoseconds must still fit a `u64`.
+        let (early, late) = (seed_at(1_797_638_400.001), seed_at(1_797_638_400.002));
+        assert!(1_797_638_400_000_000_000 < early, "{early}");
+        assert!(early < late, "{early} {late}");
     }
 
     #[test]
