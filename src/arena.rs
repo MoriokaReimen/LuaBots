@@ -343,6 +343,28 @@ mod tests {
     }
 
     #[test]
+    fn fr_17_sixteen_robots_keep_their_distance() {
+        for seed in 0..30 {
+            let arena = generate(seed, 16);
+            assert_eq!(arena.robots.len(), 16, "seed {seed}");
+            for (i, r) in arena.robots.iter().enumerate() {
+                for o in &arena.obstacles {
+                    assert!(
+                        point_rect_distance(r.x, r.y, o) >= 24.0,
+                        "seed {seed}: {r:?} {o:?}"
+                    );
+                }
+                for other in &arena.robots[i + 1..] {
+                    assert!(
+                        (r.x - other.x).hypot(r.y - other.y) >= 200.0,
+                        "seed {seed}: {r:?} {other:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn fr_14_robot_count_is_respected() {
         assert_eq!(generate(0, 2).robots.len(), 2);
     }

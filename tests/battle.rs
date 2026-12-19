@@ -140,23 +140,31 @@ fn ac_2_one_lua_file_is_rejected() {
         run(&[&fx("idle.lua")]),
         (
             String::new(),
-            "error: expected 2 to 8 Lua files, got 1\n".to_string(),
+            "error: expected 2 to 16 Lua files, got 1\n".to_string(),
             2
         )
     );
 }
 
 #[test]
-fn ac_3_nine_lua_files_are_rejected() {
+fn ac_3_seventeen_lua_files_are_rejected() {
     let idle = fx("idle.lua");
     assert_eq!(
-        run(&[idle.as_str(); 9]),
+        run(&[idle.as_str(); 17]),
         (
             String::new(),
-            "error: expected 2 to 8 Lua files, got 9\n".to_string(),
+            "error: expected 2 to 16 Lua files, got 17\n".to_string(),
             2
         )
     );
+}
+
+#[test]
+fn ac_74_sixteen_lua_files_run_a_match() {
+    let (stdout, stderr, code) = seeded(1, &["idle.lua"; 16]);
+    assert_eq!((stderr.as_str(), code), ("", 0), "stdout: {stdout}");
+    let robots = stdout.lines().filter(|l| l.starts_with("robot ")).count();
+    assert_eq!(robots, 16, "stdout: {stdout}");
 }
 
 #[test]

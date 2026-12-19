@@ -10,7 +10,7 @@ use luabots::battle::Match;
 use luabots::layout::parse_layout;
 use luabots::script;
 
-/// Runs one match between 2 to 8 Lua-controlled robots and prints the result.
+/// Runs one match between 2 to 16 Lua-controlled robots and prints the result.
 #[derive(Parser)]
 struct Args {
     /// Seed of the generated arena and of `math.random`.
@@ -19,7 +19,7 @@ struct Args {
     /// Layout file with the robot starts and the obstacles.
     #[arg(long, value_name = "FILE")]
     layout: Option<String>,
-    /// One Lua file per robot (2 to 8).
+    /// One Lua file per robot (2 to 16).
     #[arg(value_name = "LUA_FILE")]
     files: Vec<String>,
 }

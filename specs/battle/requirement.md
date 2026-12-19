@@ -1,15 +1,15 @@
 ---
 type: Requirement
 title: Battle
-description: Run one match between 2 to 8 Lua-controlled robots without a window and print the result.
+description: Run one match between 2 to 16 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T12:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T18:00:00Z" }
 ---
 
 # Battle
 
 ## Summary
-The battle engine runs one free-for-all match between 2 to 8 robots, each controlled by a Lua script.
+The battle engine runs one free-for-all match between 2 to 16 robots, each controlled by a Lua script.
 The `luabots-sim` binary runs a match without a window and prints the result.
 It exists for automated tests; players use the game window (see [Game window](../game-window/requirement.md)), which runs the same engine.
 
@@ -20,7 +20,7 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 
 ### Command
 - FR-1: `luabots-sim [--seed <N>] [--layout <FILE>] <LUA_FILE>...` runs one match to its end and prints the report of FR-3. `<N>` is an unsigned 64-bit integer; the default is 0.
-- FR-2: The number of Lua files must be 2 to 8. Otherwise stderr is `error: expected 2 to 8 Lua files, got <n>` and the exit code is 2.
+- FR-2: The number of Lua files must be 2 to 16. Otherwise stderr is `error: expected 2 to 16 Lua files, got <n>` and the exit code is 2.
 - FR-3: The report on stdout has these lines, in this order:
   1. `seed: <N>`
   2. one line `obstacle: x=<x> y=<y> width=<w> height=<h>` per obstacle, in arena order; each number is printed in its shortest decimal form (`40`, `40.5`)
@@ -142,8 +142,9 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 
 ### Command and loading
 - AC-1 (FR-1, FR-3, FR-4, FR-12, FR-43): Given `duel.layout`, `idle.lua`, `idle.lua`, then stdout is the idle report.
-- AC-2 (FR-2): When `luabots-sim idle.lua`, then stdout is empty, stderr is `error: expected 2 to 8 Lua files, got 1` and the exit code is 2.
-- AC-3 (FR-2): When `luabots-sim` is given `idle.lua` nine times, then stdout is empty, stderr is `error: expected 2 to 8 Lua files, got 9` and the exit code is 2.
+- AC-2 (FR-2): When `luabots-sim idle.lua`, then stdout is empty, stderr is `error: expected 2 to 16 Lua files, got 1` and the exit code is 2.
+- AC-3 (FR-2): When `luabots-sim` is given `idle.lua` seventeen times, then stdout is empty, stderr is `error: expected 2 to 16 Lua files, got 17` and the exit code is 2.
+- AC-74 (FR-2, FR-17): When `luabots-sim --seed 1` is run with `idle.lua` sixteen times, then stdout has 16 `robot` lines, stderr is empty and the exit code is 0.
 - AC-4 (FR-1): When `luabots-sim --seed abc idle.lua idle.lua`, then stdout is empty and the exit code is 2.
 - AC-5 (FR-5, FR-6): Given `duel.layout`, `idle.lua`, `missing.lua` (which does not exist), then stdout is empty, stderr is `error: <path of missing.lua>: cannot read file` and the exit code is 1.
 - AC-6 (FR-7): Given `duel.layout`, `idle.lua`, `syntax-error.lua`, then stdout is empty, stderr is a single line that starts with `error: <path of syntax-error.lua>: ` and the exit code is 1.
