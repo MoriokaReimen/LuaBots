@@ -1,0 +1,3 @@
+robot 100 300 0
+robot 250 300 0
+obstacle 200 250 20 100

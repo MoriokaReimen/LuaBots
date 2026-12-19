@@ -3,7 +3,7 @@ type: Requirement
 title: Battle
 description: Run one match between 2 to 16 Lua-controlled robots without a window and print the result.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T21:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T23:30:00Z" }
 ---
 
 # Battle
@@ -93,7 +93,11 @@ All fixtures named below are in this directory. `<path>` in a message is a file 
 - FR-57: The missile is a third weapon. It fires as in FR-25 to FR-27 with the output key `missile` and these numbers: damage 25, speed 240 per second (12 per frame), fire interval 60 frames, magazine 4, reload 400 frames. It does not share timers with the other weapons. A missile is a bullet: FR-28 to FR-32 hold for it.
 - FR-58: In each frame, before it moves, a missile turns toward its target. The target is the nearest living robot other than its owner whose center is at most 400 from the missile (positions after step 2); of two equally near robots the one with the lower ID. The missile's flight direction turns toward the direction from the missile to the target's center by the shorter way, at most π/30 radians (6 degrees) in the frame; when the difference is at most π/30, the direction becomes the direction to the target. When the target is exactly behind (a difference of π), the missile turns toward +y. Its speed stays 240 per second. A missile without a target flies straight on.
 - FR-59: A missile also turns in the frame in which it was fired.
-- FR-60: A missile that hit nothing in its 200th frame of flight is removed after that frame's move. The frame in which it was fired is its first frame of flight.
+- FR-60: A missile that hit nothing in its 60th frame of flight explodes (FR-65) at its position after that frame's move. The frame in which it was fired is its first frame of flight.
+- FR-65: An exploding missile is removed, and every living robot, its owner too, whose center is at most 60 from the explosion point takes 10 blast damage, applied in step 5 with the other damage of the frame. A missile explodes when its flight ends by FR-60, when it stops on an obstacle (FR-30; the explosion point is the point where it stopped), and when it is shot down (FR-66). A missile that hits a robot deals only the damage of FR-57 and does not explode; a missile that leaves the field (FR-31) does not explode either, also when that happens in its 60th frame of flight.
+- FR-66: A missile can be shot down by a cannon shell, a machine gun bullet or a missile of another robot. While a bullet moves (FR-30), every missile of another owner counts as a circle of radius 8 around that missile's position at that moment, and the bullet stops at the first thing on its segment, such a missile included. If a missile is as near as a robot or an obstacle, the robot or the obstacle counts. A bullet that stops on a missile is removed and deals no damage, and the missile explodes at its own position. When the bullet is itself a missile, it explodes too, at the point where it stopped.
+- FR-67: A bullet never stops on a missile of its own owner.
+- FR-68: A shield does not reduce blast damage. An explosion does not make other missiles explode.
 
 ### Melee
 - FR-62: A robot strikes in a frame when the output key `melee` is `true` and the strike is ready. The strike hits every other living robot whose center is at most 80 from the striker's center and for which the angle between the striker's angle and the direction from the striker's center to that robot's center is at most π/3 (60 degrees), with the positions and angles after step 2. Each robot hit takes 30 damage, applied in step 5 with the other damage of the frame. Obstacles do not stop a strike.
@@ -298,7 +302,7 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-83 (FR-57, FR-40): Given `duel.layout`, `missile-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 3 59 1 112.00 300.00 240.00 0.00 missile 1` (ammunition and wait of the missile weapon, then the number of bullets in view and the x, y, vx, vy, type and owner of the first).
 - AC-84 (FR-58, FR-59): Given `homing.layout`, `missile-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=75 x=300.00 y=500.00 angle=0.00`. Given `homing.layout`, `cannon-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=100 x=300.00 y=500.00 angle=0.00`.
 - AC-85 (FR-56, FR-57): Given `face-off.layout`, `missile-once.lua`, `shield-always.lua`, then the `robot 2` line is `robot 2: hp=100 x=500.00 y=300.00 angle=3.14`.
-- AC-86 (FR-60): Given `orbit.layout`, `missile-life-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 200: 1 0` (the number of bullets in view in frame 199, then in frame 200) and the `robot 2` line is `robot 2: hp=100 x=400.00 y=400.00 angle=0.00`.
+- AC-86 (FR-60, FR-65): Given `orbit.layout`, `missile-life-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 60: 1 0` (the number of bullets in view in frame 59, then in frame 60), the `robot 1` line is `robot 1: hp=90 x=400.00 y=300.00 angle=0.00` (the missile has flown a full circle and explodes on its owner) and the `robot 2` line is `robot 2: hp=100 x=400.00 y=400.00 angle=0.00`.
 - AC-87 (FR-58): The missile-turn function gives, for a missile flying along angle 0: the new angle π/30 for a target direction of π/2, −π/30 for −π/2, π/60 for π/60, and π/30 for π, each to 6 decimals (unit test).
 - AC-88 (FR-62): Given `melee.layout`, `melee-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=70 x=170.00 y=300.00 angle=0.00`.
 - AC-89 (FR-62, FR-63): Given `melee.layout`, `melee-always.lua`, `idle.lua`, then stdout is:
@@ -313,6 +317,12 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - AC-91 (FR-63, FR-40): Given `duel.layout`, `melee-probe.lua`, `idle.lua`, then stderr is `robot 1: frame 1: 0 39` (the wait of the strike seen in frame 0, then in frame 1).
 - AC-92 (FR-64): Given `melee-face.layout`, `melee-once.lua`, `shield-always.lua`, then the `robot 2` line is `robot 2: hp=70 x=170.00 y=300.00 angle=3.14`.
 - AC-93 (FR-39): Given `melee.layout`, `truthy-keys.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=100 x=170.00 y=300.00 angle=0.00`.
+- AC-94 (FR-65): Given `blast.layout`, `missile-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=90 x=250.00 y=300.00 angle=0.00`. Given `blast.layout`, `cannon-once.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=100 x=250.00 y=300.00 angle=0.00`.
+- AC-95 (FR-68): Given `blast.layout`, `missile-once.lua`, `shield-always.lua`, then the `robot 2` line is `robot 2: hp=90 x=250.00 y=300.00 angle=0.00`.
+- AC-96 (FR-66): Given `face-off.layout`, `missile-once.lua`, `cannon-once.lua`, then the `result` line is `result: draw 1 2`, the `robot 1` line is `robot 1: hp=100 x=100.00 y=300.00 angle=0.00` and the `robot 2` line is `robot 2: hp=100 x=500.00 y=300.00 angle=3.14`.
+- AC-97 (FR-66): Given `face-off.layout`, `missile-once.lua`, `missile-once.lua`, then the `result` line is `result: draw 1 2`, the `robot 1` line is `robot 1: hp=100 x=100.00 y=300.00 angle=0.00` and the `robot 2` line is `robot 2: hp=100 x=500.00 y=300.00 angle=3.14`.
+- AC-98 (FR-67): Given `duel.layout`, `missile-then-mg.lua`, `idle.lua`, then the `robot 2` line is `robot 2: hp=73 x=500.00 y=300.00 angle=0.00`.
+- AC-99 (FR-65): The blast function gives, for an explosion at (0, 0): damage 10 for robots with their centers at (60, 0), (0, −60) and (0, 0), and no damage for a robot at (60.01, 0) or a destroyed robot at (10, 0) (unit test).
 
 ## Out of Scope
 - A window or any graphics (see [Game window](../game-window/requirement.md)).
@@ -321,7 +331,7 @@ robot 2: hp=100 x=500.00 y=300.00 angle=0.00
 - Checking a layout file for overlapping robots or obstacles.
 - Damage from collisions, and destructible obstacles.
 - Reloading a magazine before it is empty.
-- Shooting down a missile, choosing a missile's target, and blast damage around a hit.
+- Choosing a missile's target, and blast damage around a missile that hits a robot.
 - A limit on how long a shield stays up.
 - Moving backward.
 - Limiting real time: the limits count Lua instructions and memory, so a script can still stall a match with slow library calls, such as a pathological `string.find` pattern or huge `string.rep` results in a loop.
