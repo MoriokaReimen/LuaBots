@@ -6,7 +6,7 @@ local R = 24 -- robot radius
 local DT = 0.05 -- seconds per frame
 local HORIZON = 14 -- frames simulated ahead for every candidate move
 local SPEED = { cannon = 20, machine_gun = 30 } -- bullet speed per frame
-local DAMAGE = { cannon = 20, machine_gun = 4 }
+local DAMAGE = { cannon = 20, machine_gun = 2 }
 -- Patrol points that together see the whole field (view radius 400)
 local WAYPOINTS = {
   { 280, 280 }, { 960, 300 }, { 1640, 280 }, { 1620, 720 }, { 1640, 1160 }, { 960, 1140 }, { 280, 1160 }, { 300, 720 },
@@ -139,7 +139,7 @@ local function threats(input)
     if b.owner ~= me.id and #list < 40 then
       local vx, vy = b.vx * DT, b.vy * DT
       if seg_d2(b.x, b.y, b.x + vx * HORIZON, b.y + vy * HORIZON, me.x, me.y) < reach then
-        list[#list + 1] = { x = b.x, y = b.y, vx = vx, vy = vy, damage = DAMAGE[b.type] or 4 }
+        list[#list + 1] = { x = b.x, y = b.y, vx = vx, vy = vy, damage = DAMAGE[b.type] or 2 }
       end
     end
   end

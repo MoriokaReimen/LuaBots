@@ -3,7 +3,7 @@ type: Requirement
 title: Game window
 description: The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T18:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T19:00:00Z" }
 ---
 
 # Game window
@@ -74,7 +74,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 - FR-31: A card is a panel (FR-44) with a cut of 12 field units, filled dark with 60 % opacity. Its left edge has a stripe 6 field units wide, blue for robot 1 and red for every other robot.
 - FR-32: The card of a living robot shows a title and four rows named `HP`, `MG` (machine gun), `CN` (cannon) and `BST` (boost). The title is `#<id> <file name>`; the player's title ends with ` (you)`. Each row has its name, a bar and a value text.
 - FR-33: The `HP` bar is filled to `hp / 100`. It is green when HP is above 50, yellow from 26 to 50 and red up to 25. The value text is `<hp>`.
-- FR-34: A weapon row with ammunition left shows a white bar filled to `ammunition / magazine`, cut into as many segments as the magazine has shots (20 or 5), and the value text `<ammunition>/<magazine>`. A weapon with no ammunition is reloading: its row shows one orange bar filled to `1 − wait / reload` (`wait` as in Battle FR-40, `reload` 200 or 300 frames) and the value text `RELOAD <s>s`, where `<s>` is `wait / 20` with exactly one decimal.
+- FR-34: A weapon row with ammunition left shows a white bar filled to `ammunition / magazine`, cut into as many segments as the magazine has shots (40 or 5), and the value text `<ammunition>/<magazine>`. A weapon with no ammunition is reloading: its row shows one orange bar filled to `1 − wait / reload` (`wait` as in Battle FR-40, `reload` 200 or 300 frames) and the value text `RELOAD <s>s`, where `<s>` is `wait / 20` with exactly one decimal.
 - FR-35: The `BST` bar is filled to `reserve / 100` and is cyan; the value text is `<p>%`, where `<p>` is the reserve rounded down to an integer. While boost is unavailable (Battle FR-24) the bar is orange and the value text is `RECHARGE <p>%`.
 - FR-36: The card of a destroyed robot is drawn with 40 % of its opacity and shows only the title and the word `DESTROYED`.
 
@@ -120,7 +120,7 @@ Where such an AC names a pure function, a unit test of that function covers it.
 - AC-16 (FR-1): When `luabots idle.lua`, then stdout is empty and the exit code is 2.
 - AC-17 (FR-12): The hill function gives hill for an obstacle of 96 × 96 and of 160 × 120, and rock for 95 × 160, 160 × 95 and 40 × 40 (unit test).
 - AC-18 (FR-33): The HP-color function gives green for 100 and 51, yellow for 50 and 26, red for 25 and 0 (unit test).
-- AC-19 (FR-34): The weapon-row function gives fraction 0.6 and `12/20` for a machine gun with 12 shots, fraction 0.68 and `RELOAD 3.2s` for a machine gun with 0 shots and wait 64, fraction 0 and `RELOAD 15.0s` for a cannon with 0 shots and wait 300, and fraction 1 and `5/5` for a full cannon; it reports reloading only for the two rows without shots (unit test).
+- AC-19 (FR-34): The weapon-row function gives fraction 0.6 and `24/40` for a machine gun with 24 shots, fraction 0.68 and `RELOAD 3.2s` for a machine gun with 0 shots and wait 64, fraction 0 and `RELOAD 15.0s` for a cannon with 0 shots and wait 300, and fraction 1 and `5/5` for a full cannon; it reports reloading only for the two rows without shots (unit test).
 - AC-20 (FR-35): The boost-row function gives fraction 0.805 and `80%` for a reserve of 80.5 with boost available, and fraction 0.4 and `RECHARGE 40%` for a reserve of 40 with boost unavailable (unit test).
 - AC-21 (FR-32): The title function gives `#1 player.lua (you)` for robot 1 and `#3 patrol.lua` for robot 3 (unit test).
 - AC-25 (FR-39): The flash-center function gives (100, 334) for a cannon shot of a robot at (100, 300) whose turret angle is π/2, and (128, 300) for a machine-gun shot of the same robot with turret angle 0 (unit test, to 6 decimals).

@@ -42,7 +42,7 @@ impl BulletKind {
     pub fn damage(self) -> i32 {
         match self {
             Self::Cannon => 20,
-            Self::MachineGun => 4,
+            Self::MachineGun => 2,
         }
     }
 
@@ -58,7 +58,7 @@ impl BulletKind {
     pub fn magazine(self) -> u32 {
         match self {
             Self::Cannon => 5,
-            Self::MachineGun => 20,
+            Self::MachineGun => 40,
         }
     }
 
@@ -76,7 +76,7 @@ impl BulletKind {
             (Self::Cannon, 0) => 300,
             (Self::Cannon, _) => 100,
             (Self::MachineGun, 0) => 200,
-            (Self::MachineGun, _) => 20,
+            (Self::MachineGun, _) => 5,
         }
     }
 }
@@ -622,6 +622,22 @@ mod tests {
     fn fr_10_tiny_negative_angle_stays_below_two_pi() {
         let angle = normalize_angle(-1e-20);
         assert!((0.0..TAU).contains(&angle), "{angle}");
+    }
+
+    #[test]
+    fn fr_25_machine_gun_numbers() {
+        let gun = BulletKind::MachineGun;
+        assert_eq!((gun.damage(), gun.magazine()), (2, 40));
+        assert_eq!(gun.speed(), 600.0);
+        // Fire interval while shots are left, down to the last one.
+        assert_eq!((gun.delay(39), gun.delay(1)), (5, 5));
+    }
+
+    #[test]
+    fn fr_25_cannon_numbers_are_unchanged() {
+        let gun = BulletKind::Cannon;
+        assert_eq!((gun.damage(), gun.magazine()), (20, 5));
+        assert_eq!((gun.speed(), gun.delay(4)), (400.0, 100));
     }
 
     #[test]
