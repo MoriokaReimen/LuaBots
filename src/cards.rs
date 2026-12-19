@@ -1,4 +1,4 @@
-//! The status cards of the match screen (Game window FR-30 to FR-36); a
+//! The status cards of the match screen (Game window FR-30 to FR-36, FR-62); a
 //! module of the `luabots` binary. The numbers come from `luabots::hud`.
 
 use luabots::battle::{BulletKind, Match, Robot, START_HP};
@@ -14,6 +14,7 @@ const CARD_HEIGHT: f64 = 156.0;
 const TEXT_LEFT: f64 = 14.0;
 /// Text size of the rows; `RECHARGE 100%`, the widest value text, is 9.9
 /// times as wide as the text size in the font of FR-43, so it ends at 243.
+/// The font's capitals and digits do not go below the baseline.
 const ROW_SIZE: f64 = 12.0;
 /// Left edge and width of the bars inside a card; narrow, so that `BST`
 /// before the bar and `RECHARGE 100%` after it fit in the card.
@@ -65,8 +66,10 @@ impl Card<'_> {
     /// the value text. A bar that is not orange is cut into `segments`
     /// parts (FR-34).
     fn row(&self, index: u32, name: &str, row: &Row, color: Color, segments: u32) {
-        // Five rows: the last bar ends at 144, inside the card (FR-30).
-        let top = 44.0 + 22.0 * f64::from(index);
+        // Six rows: the last bar ends at 146, inside the card (FR-30). Its
+        // value text ends at (243, 145), left of the cut corner (FR-31),
+        // which is at x = 247 in that height.
+        let top = 44.0 + 18.0 * f64::from(index);
         let baseline = top + BAR_HEIGHT - 1.0;
         self.text(name, TEXT_LEFT, baseline, ROW_SIZE);
         self.text(&row.text, BAR_LEFT + BAR_WIDTH + 6.0, baseline, ROW_SIZE);
@@ -121,8 +124,8 @@ pub fn draw(game: &Match, names: &[&str], view: &View) {
     }
 }
 
-/// Draws the `HP`, `MG`, `CN`, `MSL` and `BST` rows of the living `robot` (FR-32
-/// to FR-35). `frame` is the number of frames simulated so far.
+/// Draws the `HP`, `MG`, `CN`, `MSL`, `SHD` and `BST` rows of the living
+/// `robot` (FR-32 to FR-35, FR-62). `frame` is the number of frames simulated so far.
 fn draw_rows(card: &Card, robot: &Robot, frame: u32) {
     let hp = Row {
         fraction: f64::from(robot.hp) / f64::from(START_HP),
@@ -144,6 +147,9 @@ fn draw_rows(card: &Card, robot: &Robot, frame: u32) {
         let row = hud::weapon_row(kind, weapon.ammo, weapon.wait(frame));
         card.row(index, name, &row, WHITE, kind.magazine());
     }
+    let shield = robot.shield_state;
+    let shield = hud::shield_row(shield.time, shield.strength, shield.wait(frame));
+    card.row(4, "SHD", &shield, BLUE, 1);
     let boost = hud::boost_row(robot.boost_left, robot.boost_unavailable());
-    card.row(4, "BST", &boost, CYAN, 1);
+    card.row(5, "BST", &boost, CYAN, 1);
 }
