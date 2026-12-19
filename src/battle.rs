@@ -4,7 +4,7 @@
 use std::f64::consts::{PI, TAU};
 
 use crate::arena::{
-    Arena, FIELD_HEIGHT, FIELD_WIDTH, Obstacle, ROBOT_RADIUS, point_rect_distance,
+    Arena, FIELD_HEIGHT, FIELD_WIDTH, Obstacle, Pack, ROBOT_RADIUS, point_rect_distance,
     segment_circle_hit, segment_rect_hit,
 };
 use crate::script::{Command, Script};
@@ -375,6 +375,13 @@ pub struct Match {
     robots: Vec<Robot>,
     scripts: Vec<Script>,
     bullets: Vec<Bullet>,
+    /// The health packs on the field, in the order in which they appeared
+    /// (FR-72, FR-76).
+    packs: Vec<Pack>,
+    /// The positions the packs appear at, used in order and cycling (FR-74).
+    pack_spots: Vec<Pack>,
+    /// How many packs have appeared so far.
+    packs_appeared: usize,
     frames: u32,
     result: Option<String>,
     /// What happened in the last simulated frame (game-window FR-38).
@@ -418,6 +425,9 @@ impl Match {
             robots,
             scripts,
             bullets: Vec::new(),
+            packs: Vec::new(),
+            pack_spots: arena.packs,
+            packs_appeared: 0,
             frames: 0,
             result: None,
             events: Events::default(),
@@ -432,6 +442,12 @@ impl Match {
     /// The flying bullets, oldest first.
     pub fn bullets(&self) -> &[Bullet] {
         &self.bullets
+    }
+
+    /// The health packs on the field, in the order in which they appeared
+    /// (FR-72).
+    pub fn packs(&self) -> &[Pack] {
+        &self.packs
     }
 
     /// The obstacles in arena order.
@@ -469,12 +485,14 @@ impl Match {
         }
         self.events = Events::default();
         self.refill_magazines();
+        self.add_pack();
         let (commands, errors) = self.run_scripts();
         for (index, command) in commands.iter().enumerate() {
             if self.robots[index].is_alive() {
                 self.move_robot(index, command);
             }
         }
+        self.pick_up_packs();
         self.fire_weapons(&commands);
         let mut damage = self.strike(&commands);
         self.move_bullets(&mut damage);
@@ -485,6 +503,29 @@ impl Match {
         self.frames += 1;
         self.result = self.decide();
         errors
+    }
+
+    /// Lets a health pack appear when one is due (FR-72, FR-74).
+    fn add_pack(&mut self) {
+        let due = self.frames > 0 && self.frames.is_multiple_of(PACK_INTERVAL);
+        if !due || self.packs.len() >= MAX_PACKS || self.pack_spots.is_empty() {
+            return;
+        }
+        let spot = self.pack_spots[self.packs_appeared % self.pack_spots.len()];
+        self.packs.push(spot);
+        self.packs_appeared += 1;
+    }
+
+    /// Removes every pack a robot reaches and heals that robot (FR-75).
+    fn pick_up_packs(&mut self) {
+        let robots = &mut self.robots;
+        self.packs.retain(|pack| {
+            let taker = pack_taker(pack.x, pack.y, robots);
+            if let Some(index) = taker {
+                robots[index].hp = healed(robots[index].hp);
+            }
+            taker.is_none()
+        });
     }
 
     /// A magazine is full again from the frame in which its reload ends (FR-27).
@@ -951,6 +992,32 @@ pub fn blast_damage(x: f64, y: f64, robots: &[Robot]) -> Vec<i32> {
         .collect()
 }
 
+/// Frames between two health packs (FR-72).
+const PACK_INTERVAL: u32 = 200;
+/// Most health packs on the field at once (FR-72).
+const MAX_PACKS: usize = 3;
+/// Largest distance from a robot's center to a pack it picks up (FR-75).
+const PACK_REACH: f64 = 36.0;
+/// HP a health pack gives (FR-75).
+const PACK_HEAL: i32 = 30;
+
+/// The robot that picks up a health pack at (`x`, `y`) (FR-75).
+///
+/// `robots` holds all robots in ascending ID order. Returns the index of the
+/// living robot with the lowest ID whose center is at most 36 from the pack's
+/// position, or `None` when there is none.
+pub fn pack_taker(x: f64, y: f64, robots: &[Robot]) -> Option<usize> {
+    robots
+        .iter()
+        .position(|r| r.is_alive() && (r.x - x).hypot(r.y - y) <= PACK_REACH)
+}
+
+/// The HP of a robot that had `hp` and picks up a health pack: 30 more, up
+/// to 100 (FR-75).
+pub fn healed(hp: i32) -> i32 {
+    (hp + PACK_HEAL).min(START_HP)
+}
+
 /// Whether a strike of `striker` reaches `other` (FR-62).
 ///
 /// Returns `true` when the center of `other` is at most 80 from the center of
@@ -1358,6 +1425,7 @@ mod tests {
         };
         let start = |x| crate::arena::RobotStart { x, y: 300.0, angle };
         let arena = Arena {
+            packs: Vec::new(),
             obstacles: Vec::new(),
             robots: vec![start(100.0), start(500.0)],
         };
@@ -1387,6 +1455,7 @@ mod tests {
         let script = |name, source, id| Script::from_source(name, source, 0, id).expect("loads");
         let start = |x, angle| crate::arena::RobotStart { x, y: 300.0, angle };
         let arena = Arena {
+            packs: Vec::new(),
             obstacles,
             robots: vec![start(100.0, angle), start(500.0, 0.0)],
         };
@@ -1771,6 +1840,7 @@ mod tests {
             height: 100.0,
         };
         let arena = Arena {
+            packs: Vec::new(),
             obstacles: vec![wall],
             robots: vec![start(100.0), start(250.0)],
         };
@@ -1817,6 +1887,7 @@ mod tests {
             angle: 0.0,
         };
         let arena = Arena {
+            packs: Vec::new(),
             obstacles: Vec::new(),
             robots: vec![start(100.0), start(500.0)],
         };
@@ -2060,6 +2131,211 @@ mod tests {
         run_through(&mut game, 10);
         assert_eq!(game.robots()[0].shield_state, Shield::new());
         assert_eq!(game.robots()[1].shield_state, Shield::new());
+    }
+
+    #[test]
+    fn ac_110_pack_goes_to_the_lowest_id_within_36() {
+        let robots = [
+            robot_at(1, 100.0, 300.0),
+            robot_at(2, 236.0, 300.0),
+            robot_at(3, 200.0, 300.0),
+        ];
+        let taker = pack_taker(200.0, 300.0, &robots);
+        assert_eq!(taker.map(|i| robots[i].id), Some(2));
+    }
+
+    #[test]
+    fn ac_110_robot_farther_than_36_does_not_pick_up() {
+        assert_eq!(
+            pack_taker(200.0, 300.0, &[robot_at(1, 236.01, 300.0)]),
+            None
+        );
+    }
+
+    #[test]
+    fn ac_110_destroyed_robot_does_not_pick_up() {
+        let mut wreck = robot_at(1, 200.0, 300.0);
+        wreck.destroyed_at = Some(5);
+        assert_eq!(pack_taker(200.0, 300.0, &[wreck]), None);
+    }
+
+    #[test]
+    fn fr_75_pack_without_robots_is_not_picked_up() {
+        assert_eq!(pack_taker(200.0, 300.0, &[]), None);
+    }
+
+    #[test]
+    fn fr_75_reach_is_measured_in_every_direction() {
+        // Exactly 36 above the pack, and just out of reach on the diagonal.
+        assert_eq!(
+            pack_taker(200.0, 300.0, &[robot_at(1, 200.0, 264.0)]),
+            Some(0)
+        );
+        assert_eq!(pack_taker(200.0, 300.0, &[robot_at(1, 226.0, 326.0)]), None);
+    }
+
+    #[test]
+    fn ac_110_pack_heals_30_up_to_100() {
+        assert_eq!(healed(80), 100);
+        assert_eq!(healed(60), 90);
+    }
+
+    #[test]
+    fn fr_75_heal_edges() {
+        assert_eq!(healed(70), 100);
+        assert_eq!(healed(100), 100);
+        assert_eq!(healed(1), 31);
+    }
+
+    /// [`idle_match`] with angle 0 whose arena has the pack positions `spots`.
+    fn pack_match(spots: &[(f64, f64)]) -> Match {
+        let script = |id| {
+            Script::from_source("idle.lua", "function update() return {} end", 0, id)
+                .expect("script loads")
+        };
+        let start = |x| crate::arena::RobotStart {
+            x,
+            y: 300.0,
+            angle: 0.0,
+        };
+        let arena = Arena {
+            obstacles: Vec::new(),
+            robots: vec![start(100.0), start(500.0)],
+            packs: spots.iter().map(|&(x, y)| Pack { x, y }).collect(),
+        };
+        Match::new(vec![script(1), script(2)], arena)
+    }
+
+    /// Simulates frame `frame` as the next one, skipping the frames before it
+    /// (nothing changes in them while both robots idle).
+    fn step_frame(game: &mut Match, frame: u32) {
+        game.frames = frame;
+        game.step();
+    }
+
+    /// The positions of the packs on the field.
+    fn pack_spots(game: &Match) -> Vec<(f64, f64)> {
+        game.packs().iter().map(|p| (p.x, p.y)).collect()
+    }
+
+    /// Four positions out of reach of both robots.
+    const SPOTS: [(f64, f64); 4] = [
+        (300.0, 100.0),
+        (300.0, 200.0),
+        (300.0, 400.0),
+        (300.0, 500.0),
+    ];
+
+    #[test]
+    fn fr_72_no_pack_in_frame_0_and_the_first_in_frame_200() {
+        let mut game = pack_match(&SPOTS);
+        assert_eq!(pack_spots(&game), []);
+        run_through(&mut game, 199);
+        assert_eq!(pack_spots(&game), []);
+        game.step();
+        assert_eq!(pack_spots(&game), [SPOTS[0]]);
+        // Frame 201 is not a multiple of 200.
+        game.step();
+        assert_eq!(pack_spots(&game), [SPOTS[0]]);
+    }
+
+    #[test]
+    fn fr_72_fourth_pack_waits_while_three_lie_and_uses_up_no_line() {
+        let mut game = pack_match(&SPOTS);
+        for frame in [200, 400, 600] {
+            step_frame(&mut game, frame);
+        }
+        assert_eq!(pack_spots(&game), SPOTS[..3]);
+        step_frame(&mut game, 800);
+        assert_eq!(pack_spots(&game), SPOTS[..3]);
+        // One pack is gone: the next one takes the line frame 800 left unused.
+        game.packs.remove(0);
+        step_frame(&mut game, 1000);
+        assert_eq!(pack_spots(&game), SPOTS[1..]);
+    }
+
+    #[test]
+    fn fr_74_first_line_is_used_again_after_the_last() {
+        let spots = [(300.0, 100.0), (300.0, 200.0)];
+        let mut game = pack_match(&spots);
+        for frame in [200, 400, 600] {
+            step_frame(&mut game, frame);
+        }
+        assert_eq!(pack_spots(&game), [spots[0], spots[1], spots[0]]);
+    }
+
+    #[test]
+    fn fr_74_arena_without_pack_positions_gives_no_packs() {
+        let mut game = pack_match(&[]);
+        step_frame(&mut game, 200);
+        assert_eq!(pack_spots(&game), []);
+        assert_eq!(hp(&game), (100, 100));
+    }
+
+    #[test]
+    fn fr_75_pack_on_a_robot_is_picked_up_in_the_frame_it_appears() {
+        let mut game = pack_match(&[(100.0, 300.0)]);
+        game.robots[0].hp = 50;
+        step_frame(&mut game, 200);
+        assert_eq!(pack_spots(&game), []);
+        assert_eq!(hp(&game), (80, 100));
+    }
+
+    #[test]
+    fn fr_75_robot_with_100_hp_picks_a_pack_up_too() {
+        let mut game = pack_match(&[(500.0, 300.0)]);
+        step_frame(&mut game, 200);
+        assert_eq!(pack_spots(&game), []);
+        assert_eq!(hp(&game), (100, 100));
+    }
+
+    #[test]
+    fn fr_75_heal_comes_before_the_damage_of_the_frame() {
+        // The shell of robot 2 reaches robot 1 in this frame: 90 + 30 is
+        // capped at 100 first, then the 20 damage is taken off.
+        let mut game = pack_match(&[(100.0, 300.0)]);
+        game.robots[0].hp = 90;
+        game.bullets
+            .push(bullet(Cannon, 2, (140.0, 300.0), (-400.0, 0.0)));
+        step_frame(&mut game, 200);
+        assert_eq!(pack_spots(&game), []);
+        assert_eq!(hp(&game), (80, 100));
+    }
+
+    #[test]
+    fn fr_75_heal_saves_a_robot_from_the_damage_of_the_frame() {
+        let mut game = pack_match(&[(100.0, 300.0)]);
+        game.robots[0].hp = 10;
+        game.bullets
+            .push(bullet(Cannon, 2, (140.0, 300.0), (-400.0, 0.0)));
+        step_frame(&mut game, 200);
+        assert_eq!(hp(&game), (20, 100));
+        assert!(game.robots()[0].is_alive());
+    }
+
+    #[test]
+    fn fr_75_one_robot_picks_up_every_pack_in_reach() {
+        let mut game = pack_match(&[(900.0, 900.0)]);
+        game.robots[0].hp = 30;
+        game.packs.push(Pack { x: 110.0, y: 300.0 });
+        game.packs.push(Pack { x: 100.0, y: 330.0 });
+        game.step();
+        assert_eq!(pack_spots(&game), []);
+        assert_eq!(hp(&game), (90, 100));
+    }
+
+    #[test]
+    fn fr_76_pack_out_of_reach_stays_and_stops_no_bullet() {
+        // The shell flies over the pack at (300, 300) and goes on.
+        let mut game = pack_match(&[(900.0, 900.0)]);
+        game.packs.push(Pack { x: 300.0, y: 300.0 });
+        game.bullets
+            .push(bullet(Cannon, 1, (290.0, 300.0), (400.0, 0.0)));
+        game.step();
+        assert_eq!(pack_spots(&game), [(300.0, 300.0)]);
+        assert_eq!(game.bullets().len(), 1);
+        assert_eq!(game.bullets()[0].x, 310.0);
+        assert_eq!(impacts(&game), []);
     }
 
     #[test]
