@@ -110,6 +110,7 @@ struct Sprites {
     shield: Picture,
     slash: Picture,
     explosion: Picture,
+    pack: Picture,
 }
 
 impl Sprites {
@@ -134,6 +135,7 @@ impl Sprites {
             shield: sprite(include_bytes!("../assets/shield.png")),
             slash: sprite(include_bytes!("../assets/slash.png")),
             explosion: sprite(include_bytes!("../assets/explosion.png")),
+            pack: sprite(include_bytes!("../assets/pack.png")),
         }
     }
 }
@@ -621,11 +623,14 @@ fn draw_side_panel(view: &View) {
 }
 
 /// Draws the units and effects of `playing` in the layer order of FR-21:
-/// boost flames, robots, shields, muzzle flashes, strikes, explosions,
-/// bullets, impacts.
+/// health packs (FR-63), boost flames, robots, shields, muzzle flashes,
+/// strikes, explosions, bullets, impacts.
 fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
     let game = &playing.game;
     let frames = playing.ticks();
+    for pack in game.packs() {
+        view.sprite(&sprites.pack, pack.x, pack.y, 64.0, (None, 0.0));
+    }
     draw_flames(game, &sprites.flame, view);
     for (robot, walked) in game.robots().iter().zip(&playing.walked) {
         if robot.is_alive() {

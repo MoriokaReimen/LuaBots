@@ -1047,6 +1047,16 @@ pub fn timeout_result(alive: &[(u32, i32)]) -> String {
 }
 
 #[cfg(test)]
+impl Match {
+    /// Test setup for the tests of other modules: makes `frame` the index of
+    /// the next frame and gives robot 1 `hp` HP.
+    pub(crate) fn set_frame_and_hp(&mut self, frame: u32, hp: i32) {
+        self.frames = frame;
+        self.robots[0].hp = hp;
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

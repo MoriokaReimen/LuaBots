@@ -379,6 +379,22 @@ local function act(input)
   return out
 end
 
+-- Goes for a health pack: while HP is at most 70 and a pack is in view, turns the hull toward the nearest
+-- one at full throttle. The turret and the weapons in `out` stay as they are. Returns `out`.
+local function seek_pack(input, out)
+  local me, pack, best = input.self, nil, math.huge
+  if me.hp > 70 then return out end
+  for _, p in ipairs(input.packs) do
+    local d = (p.x - me.x) ^ 2 + (p.y - me.y) ^ 2
+    if d < best then pack, best = p, d end
+  end
+  if pack then
+    local diff = (math.atan(pack.y - me.y, pack.x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
+    out.turn, out.throttle = diff / (math.pi / 20) * 100, 100
+  end
+  return out
+end
+
 function update(input)
   local me = input.self
   local out = act(input)
@@ -387,5 +403,5 @@ function update(input)
   out.shield = threatened(me, input.bullets)
   shoot_missiles(me, input.bullets, out)
   if obstacle_near(me, input.obstacles) then out.missile = false end
-  return out
+  return seek_pack(input, out)
 end

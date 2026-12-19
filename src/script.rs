@@ -1065,6 +1065,140 @@ mod tests {
         assert_eq!(failures, Vec::<String>::new());
     }
 
+    /// The enemy files that go for health packs (FR-64).
+    const PACK_BOTS: [(&str, &str); 8] = [
+        ("hunter", HUNTER),
+        ("patrol", PATROL),
+        ("ace", ACE),
+        ("combat", COMBAT),
+        ("brawler", BRAWLER),
+        ("sniper", SNIPER),
+        ("rocketeer", ROCKETEER),
+        ("skirmisher", SKIRMISHER),
+    ];
+
+    /// [`duel`] whose arena has the health pack positions `packs`, in the
+    /// frame in which the first pack appears (frame 200, Battle FR-72), with
+    /// robot 1 at `hp` HP.
+    fn pack_duel(me: &str, offset: (f64, f64), packs: &[(f64, f64)], hp: i32) -> Match {
+        use crate::arena::{Arena, RobotStart};
+        let start = |x, y, angle| RobotStart { x, y, angle };
+        let arena = Arena {
+            obstacles: Vec::new(),
+            robots: vec![
+                start(ME.0, ME.1, 0.0),
+                start(ME.0 + offset.0, ME.1 + offset.1, PI),
+            ],
+            packs: packs.iter().map(|&(x, y)| Pack { x, y }).collect(),
+        };
+        let mut game = Match::new(vec![bot(me, 1), bot(IDLE, 2)], arena);
+        game.set_frame_and_hp(200, hp);
+        game
+    }
+
+    /// What `source` returns as robot 1 at [`ME`] with angle 0 and `hp` HP in
+    /// its first frame, with an idle enemy at `ME + offset` and all of
+    /// `packs` (at most three) on the field, in this order of appearance.
+    fn command_with_packs(
+        source: &str,
+        offset: (f64, f64),
+        packs: &[(f64, f64)],
+        hp: i32,
+    ) -> Command {
+        let mut game = pack_duel(IDLE, offset, packs, hp);
+        game.step();
+        for frame in (2..=packs.len() as u32).map(|n| n * 200) {
+            game.set_frame_and_hp(frame, hp);
+            game.step();
+        }
+        let lying: Vec<_> = game.packs().iter().map(|p| (p.x, p.y)).collect();
+        assert_eq!(lying, packs, "test setup");
+        let me = &game.robots()[0];
+        assert_eq!((me.x, me.y, me.angle, me.hp), (ME.0, ME.1, 0.0, hp));
+        bot(source, 1).update(&game, 0).expect("update runs")
+    }
+
+    /// The enemy of AC-55 at (100, 100), out of view of robot 1.
+    const FAR: (f64, f64) = (-860.0, -620.0);
+    /// A pack straight to the left of robot 1 (toward −y), 200 away.
+    const LEFT: (f64, f64) = (960.0, 520.0);
+    /// A pack straight to the right of robot 1 (toward +y), 200 away.
+    const RIGHT: (f64, f64) = (960.0, 920.0);
+
+    /// The bots of [`PACK_BOTS`] whose command for the given setup does not
+    /// request throttle 100 and a turn to the left (`left`) or to the right.
+    fn pack_rule_failures(
+        offset: (f64, f64),
+        packs: &[(f64, f64)],
+        hp: i32,
+        left: bool,
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        for (name, source) in PACK_BOTS {
+            let command = command_with_packs(source, offset, packs, hp);
+            let turned = if left {
+                command.turn < 0.0
+            } else {
+                command.turn > 0.0
+            };
+            if command.throttle != 100.0 || !turned {
+                failures.push(format!(
+                    "{name}: turn {}, throttle {}",
+                    command.turn, command.throttle
+                ));
+            }
+        }
+        failures
+    }
+
+    #[test]
+    fn game_window_ac_55_damaged_bots_drive_to_a_health_pack() {
+        let mut failures = Vec::new();
+        for (name, source) in PACK_BOTS {
+            let mut game = pack_duel(source, FAR, &[LEFT], 50);
+            for _ in 0..150 {
+                if game.robots()[0].hp == 80 {
+                    break;
+                }
+                assert_eq!(game.step(), Vec::<String>::new(), "{name}");
+            }
+            let me = &game.robots()[0];
+            if me.hp != 80 {
+                failures.push(format!("{name}: {} HP at ({}, {})", me.hp, me.x, me.y));
+            }
+        }
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn game_window_fr_64_bot_with_70_hp_turns_left_to_a_pack_on_its_left() {
+        assert_eq!(pack_rule_failures(FAR, &[LEFT], 70, true), [""; 0]);
+    }
+
+    #[test]
+    fn game_window_fr_64_bot_with_70_hp_turns_right_to_a_pack_on_its_right() {
+        assert_eq!(pack_rule_failures(FAR, &[RIGHT], 70, false), [""; 0]);
+    }
+
+    #[test]
+    fn game_window_fr_64_bot_goes_for_the_nearest_pack_and_not_the_first() {
+        // The first pack is 300 away on the left, the second 200 on the right.
+        let packs = [(960.0, 420.0), RIGHT];
+        assert_eq!(pack_rule_failures(FAR, &packs, 50, false), [""; 0]);
+    }
+
+    #[test]
+    fn game_window_fr_64_pack_rule_decides_turn_and_throttle_with_an_enemy_in_view() {
+        // The enemy is 300 ahead; the pack is on the left.
+        assert_eq!(pack_rule_failures((300.0, 0.0), &[LEFT], 50, true), [""; 0]);
+    }
+
+    #[test]
+    fn game_window_fr_64_bot_with_1_hp_goes_for_a_pack_at_the_edge_of_view() {
+        // Exactly 400 away (Battle FR-40), on the left.
+        assert_eq!(pack_rule_failures(FAR, &[(960.0, 320.0)], 1, true), [""; 0]);
+    }
+
     #[test]
     fn from_source_accepts_crlf_and_no_trailing_newline() {
         let source = "function update(input)\r\n  return {}\r\nend";
