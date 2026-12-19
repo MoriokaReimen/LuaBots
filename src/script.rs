@@ -46,7 +46,8 @@ pub struct Command {
     pub missile: bool,
     /// Strike (FR-62).
     pub melee: bool,
-    /// Hold the shield up (FR-53). When it is `true`, `cannon`,
+    /// Hold the shield up (FR-53): `true` only when the script asked for it
+    /// and the shield is available (FR-71). When it is `true`, `cannon`,
     /// `machine_gun`, `missile`, `melee` and `boost` are `false` (FR-54, FR-55).
     pub shield: bool,
     /// Use boost.
@@ -197,7 +198,9 @@ impl Script {
         self.run(|| {
             let input = input_table(&self.lua, game, index)?;
             let update: Function = self.lua.globals().raw_get("update")?;
-            Ok(read_command(&update.call(input)?))
+            let robot = &game.robots()[index];
+            let available = robot.shield_state.available(game.frames());
+            Ok(apply_shield(read_command(&update.call(input)?), available))
         })
     }
 
@@ -238,7 +241,31 @@ fn error_message(error: &Error) -> String {
     }
 }
 
-/// Reads what `update` returned (FR-39); anything but a table is an empty table.
+/// Settles the shield request of `command`: a request while the shield is
+/// not `available` does nothing (FR-53); a raised shield switches the
+/// weapons, the strike and boost off (FR-54, FR-55).
+fn apply_shield(command: Command, available: bool) -> Command {
+    if !command.shield {
+        return command;
+    }
+    if !available {
+        return Command {
+            shield: false,
+            ..command
+        };
+    }
+    Command {
+        cannon: false,
+        machine_gun: false,
+        missile: false,
+        melee: false,
+        boost: false,
+        ..command
+    }
+}
+
+/// Reads what `update` returned (FR-39) as the script asked for it, before
+/// `apply_shield`; anything but a table is an empty table.
 fn read_command(value: &Value) -> Command {
     let Value::Table(table) = value else {
         return Command::default();
@@ -250,16 +277,13 @@ fn read_command(value: &Value) -> Command {
         Ok(Value::Number(n)) => Some(n),
         _ => None,
     };
-    let shield = flag("shield");
-    // A raised shield switches the weapons, the strike and boost off (FR-54, FR-55).
-    let free = |key| !shield && flag(key);
     Command {
-        cannon: free("cannon"),
-        machine_gun: free("machine_gun"),
-        missile: free("missile"),
-        melee: free("melee"),
-        shield,
-        boost: free("boost"),
+        cannon: flag("cannon"),
+        machine_gun: flag("machine_gun"),
+        missile: flag("missile"),
+        melee: flag("melee"),
+        shield: flag("shield"),
+        boost: flag("boost"),
         throttle: clamp_number(number("throttle"), 0.0, 100.0),
         turn: clamp_number(number("turn"), -100.0, 100.0),
         aim: aim_target(number("aim")),
@@ -341,7 +365,8 @@ fn robot_fields(robot: &Robot) -> [(&'static str, Value); 9] {
     ]
 }
 
-/// `input.self`: the robot's own keys plus its boost reserve and weapons.
+/// `input.self`: the robot's own keys plus its boost reserve, weapons and
+/// shield reserves.
 fn own_table(lua: &Lua, me: &Robot, frame: u32) -> mlua::Result<Value> {
     let wait = Value::Integer(me.melee_wait(frame).into());
     let extra = [
@@ -350,6 +375,12 @@ fn own_table(lua: &Lua, me: &Robot, frame: u32) -> mlua::Result<Value> {
         ("machine_gun", weapon_table(lua, &me.machine_gun, frame)?),
         ("missile", weapon_table(lua, &me.missile, frame)?),
         ("melee", record(lua, [("wait", wait)])?),
+        ("shield_time", Value::Number(me.shield_state.time)),
+        ("shield_strength", Value::Number(me.shield_state.strength)),
+        (
+            "shield_wait",
+            Value::Integer(me.shield_state.wait(frame).into()),
+        ),
     ];
     record(lua, robot_fields(me).into_iter().chain(extra))
 }
@@ -977,5 +1008,44 @@ mod tests {
             let turret = turret.unwrap_or_else(|| panic!("{name} has no turret"));
             assert!((turret - 90.0).abs() < 1e-9, "{name}: {turret}");
         }
+    }
+
+    #[test]
+    fn fr_40_input_self_has_the_shield_reserves_and_enemies_do_not() {
+        let game = duel(IDLE, IDLE, (200.0, 0.0));
+        let lua = Lua::new();
+        let Value::Table(input) = input_table(&lua, &game, 0).expect("input") else {
+            panic!("input is a table");
+        };
+        let own: Table = input.get("self").expect("self");
+        let number = |key| own.get::<Value>(key).expect("readable");
+        assert_eq!(number("shield_time"), Value::Number(100.0));
+        assert_eq!(number("shield_strength"), Value::Number(40.0));
+        assert_eq!(number("shield_wait"), Value::Integer(0));
+        let enemies: Table = input.get("enemies").expect("enemies");
+        let enemy: Table = enemies.get(1).expect("one enemy");
+        for key in ["shield_time", "shield_strength", "shield_wait"] {
+            assert_eq!(enemy.get::<Value>(key).expect("readable"), Value::Nil);
+        }
+    }
+
+    #[test]
+    fn fr_40_input_self_shows_a_reloading_shield() {
+        let always = "function update() return { shield = true } end";
+        let mut game = duel(always, IDLE, (800.0, 0.0));
+        // The time reserve is 0 after frame 99 (FR-71); this is frame 101.
+        for _ in 0..101 {
+            game.step();
+        }
+        let lua = Lua::new();
+        let Value::Table(input) = input_table(&lua, &game, 0).expect("input") else {
+            panic!("input is a table");
+        };
+        let own: Table = input.get("self").expect("self");
+        let value = |key| own.get::<Value>(key).expect("readable");
+        assert_eq!(value("shield"), Value::Boolean(false));
+        assert_eq!(value("shield_time"), Value::Number(0.0));
+        assert_eq!(value("shield_strength"), Value::Number(40.0));
+        assert_eq!(value("shield_wait"), Value::Integer(198));
     }
 }

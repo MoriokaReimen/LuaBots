@@ -125,6 +125,92 @@ impl Weapon {
     }
 }
 
+/// Time reserve of a full shield in frames (FR-69).
+pub const SHIELD_TIME: f64 = 100.0;
+/// Strength of a full shield (FR-69).
+pub const SHIELD_STRENGTH: f64 = 40.0;
+
+/// The limits of one robot's shield (FR-69 to FR-71).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shield {
+    /// Time reserve in frames, 0 to 100 (FR-69).
+    pub time: f64,
+    /// Strength, 0 to 40: the damage the shield can still stop (FR-69).
+    pub strength: f64,
+    /// First frame in which the shield is available again after a reload
+    /// (FR-71); 0 before the first reload.
+    pub ready_at: u32,
+}
+
+impl Shield {
+    /// A full shield that is available from frame 0.
+    pub fn new() -> Self {
+        Self {
+            time: SHIELD_TIME,
+            strength: SHIELD_STRENGTH,
+            ready_at: 0,
+        }
+    }
+
+    /// Frames until the shield is available, seen from `frame`; 0 when it is
+    /// available in `frame` (FR-40, FR-71).
+    pub fn wait(&self, frame: u32) -> u32 {
+        self.ready_at.saturating_sub(frame)
+    }
+
+    /// Whether the shield can go up in `frame`: it is not reloading (FR-71).
+    pub fn available(&self, frame: u32) -> bool {
+        frame >= self.ready_at
+    }
+
+    /// A bullet with `damage` hits the front of the raised shield (FR-69).
+    ///
+    /// Returns `true` when the shield stops the hit: the strength was above
+    /// 0. The damage is then taken from the strength, which never goes below
+    /// 0. Returns `false`, and changes nothing, when the strength is 0. The
+    /// caller checks that the shield is up and the hit point is on the front.
+    pub fn absorb(&mut self, damage: i32) -> bool {
+        let stops = self.strength > 0.0;
+        if stops {
+            self.strength = (self.strength - f64::from(damage)).max(0.0);
+        }
+        stops
+    }
+
+    /// Updates the shield at the end of frame `frame`, in which it was `up`
+    /// or not, after the hits of the frame (FR-69 to FR-71).
+    ///
+    /// Outside a reload: takes 1 from the time reserve when `up`, otherwise
+    /// adds 0.5 to the time reserve (up to 100) and 0.2 to the strength (up
+    /// to 40); when the time reserve or the strength is then 0, the reload
+    /// starts and `ready_at` becomes `frame + 200`. During a reload nothing
+    /// changes, except that the call for frame `ready_at - 1` makes both
+    /// values full, so they are what `input.self` shows in frame `ready_at`.
+    pub fn end_frame(&mut self, frame: u32, up: bool) {
+        if frame < self.ready_at {
+            if frame + 1 == self.ready_at {
+                (self.time, self.strength) = (SHIELD_TIME, SHIELD_STRENGTH);
+            }
+            return;
+        }
+        if up {
+            self.time = (self.time - 1.0).max(0.0);
+        } else {
+            self.time = (self.time + 0.5).min(SHIELD_TIME);
+            self.strength = (self.strength + 0.2).min(SHIELD_STRENGTH);
+        }
+        if self.time <= 0.0 || self.strength <= 0.0 {
+            self.ready_at = frame + 200;
+        }
+    }
+}
+
+impl Default for Shield {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// One robot of a match. A destroyed robot keeps its last state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Robot {
@@ -156,6 +242,8 @@ pub struct Robot {
     pub melee_ready_at: u32,
     /// Whether the shield was up in the last simulated frame (FR-53).
     pub shield: bool,
+    /// Time reserve, strength and reload of the shield (FR-69 to FR-71).
+    pub shield_state: Shield,
     /// Index of the frame in which the robot was destroyed; `None` while alive.
     pub destroyed_at: Option<u32>,
     /// Boost ran empty and is unavailable until the reserve is full (FR-24).
@@ -319,6 +407,7 @@ impl Match {
                 missile: full(BulletKind::Missile),
                 melee_ready_at: 0,
                 shield: false,
+                shield_state: Shield::new(),
                 destroyed_at: None,
                 boost_locked: false,
                 error_reported: false,
@@ -390,6 +479,9 @@ impl Match {
         let mut damage = self.strike(&commands);
         self.move_bullets(&mut damage);
         self.apply_damage(&damage);
+        for robot in self.robots.iter_mut().filter(|r| r.is_alive()) {
+            robot.shield_state.end_frame(self.frames, robot.shield);
+        }
         self.frames += 1;
         self.result = self.decide();
         errors
@@ -613,7 +705,7 @@ impl Match {
             Hit::Obstacle => self.report_impact(point, kind, false),
             Hit::Robot(index) => {
                 self.report_impact(point, kind, false);
-                if !self.shield_stops(index, point.0, point.1) {
+                if !self.shield_stops(index, point, kind.damage()) {
                     damage[index] += kind.damage();
                 }
             }
@@ -656,10 +748,13 @@ impl Match {
     }
 
     /// Whether the shield of the robot at `index` is up and stops a bullet
-    /// at the hit point (`x`, `y`) (FR-56).
-    fn shield_stops(&self, index: usize, x: f64, y: f64) -> bool {
-        let robot = &self.robots[index];
-        robot.shield && in_front(robot.x, robot.y, robot.angle, x, y)
+    /// with `damage` at the hit point (FR-56); a stopped hit takes its damage
+    /// from the shield's strength (FR-69).
+    fn shield_stops(&mut self, index: usize, (x, y): (f64, f64), damage: i32) -> bool {
+        let robot = &mut self.robots[index];
+        robot.shield
+            && in_front(robot.x, robot.y, robot.angle, x, y)
+            && robot.shield_state.absorb(damage)
     }
 
     /// The first thing on the segment from `bullet` to `end`, with the
@@ -951,6 +1046,7 @@ mod tests {
             missile: weapon,
             melee_ready_at: 0,
             shield: false,
+            shield_state: Shield::new(),
             destroyed_at: None,
             boost_locked,
             error_reported: false,
@@ -1770,6 +1866,200 @@ mod tests {
         let mut game = strike_match("function update() return { melee = true, shield = true } end");
         game.step();
         assert_eq!(game.events().strikes, Vec::<u32>::new());
+    }
+
+    /// A shield with the given reserves that is not reloading.
+    fn shield(time: f64, strength: f64) -> Shield {
+        Shield {
+            time,
+            strength,
+            ready_at: 0,
+        }
+    }
+
+    /// A full shield whose strength a 40-damage hit used up in frame 7, after
+    /// the end of that frame: it reloads until frame 207 (FR-71).
+    fn broken_shield() -> Shield {
+        let mut shield = Shield::new();
+        assert!(shield.absorb(40));
+        shield.end_frame(7, true);
+        shield
+    }
+
+    #[test]
+    fn fr_69_new_shield_is_full_and_available() {
+        let shield = Shield::new();
+        assert_eq!((shield.time, shield.strength), (100.0, 40.0));
+        assert!(shield.available(0));
+        assert_eq!(shield.wait(0), 0);
+    }
+
+    #[test]
+    fn fr_69_frame_with_the_shield_up_takes_1_from_the_time_reserve() {
+        let mut shield = Shield::new();
+        shield.end_frame(0, true);
+        assert_eq!(shield, self::shield(99.0, 40.0));
+        assert!(shield.available(1));
+    }
+
+    #[test]
+    fn fr_69_stopped_hit_takes_its_damage_from_the_strength() {
+        let mut shield = Shield::new();
+        assert!(shield.absorb(20));
+        assert_eq!((shield.time, shield.strength), (100.0, 20.0));
+        assert!(shield.absorb(2));
+        assert_eq!(shield.strength, 18.0);
+    }
+
+    #[test]
+    fn fr_69_hit_that_uses_up_the_strength_is_stopped_and_a_later_one_is_not() {
+        let mut shield = shield(100.0, 20.0);
+        // 25 damage against 20 strength: stopped in full, strength 0, not −5.
+        assert!(shield.absorb(25));
+        assert_eq!(shield.strength, 0.0);
+        // A later hit in the same frame.
+        assert!(!shield.absorb(2));
+        assert_eq!(shield.strength, 0.0);
+    }
+
+    #[test]
+    fn fr_69_hit_with_exactly_the_strength_left_is_stopped() {
+        let mut shield = Shield::new();
+        assert!(shield.absorb(40));
+        assert_eq!(shield.strength, 0.0);
+        assert!(!shield.absorb(20));
+    }
+
+    #[test]
+    fn fr_70_frame_with_the_shield_down_recovers_time_and_strength() {
+        let mut shield = shield(50.0, 20.0);
+        shield.end_frame(3, false);
+        assert_eq!(shield.time, 50.5);
+        assert!((shield.strength - 20.2).abs() < 1e-9, "{shield:?}");
+        assert!(shield.available(4));
+    }
+
+    #[test]
+    fn fr_70_time_and_strength_are_capped() {
+        let mut shield = shield(99.8, 39.9);
+        shield.end_frame(0, false);
+        assert_eq!(shield, Shield::new());
+        shield.end_frame(1, false);
+        assert_eq!(shield, Shield::new());
+    }
+
+    #[test]
+    fn fr_70_shield_that_is_up_does_not_recover_strength() {
+        let mut shield = shield(100.0, 20.0);
+        shield.end_frame(0, true);
+        assert_eq!((shield.time, shield.strength), (99.0, 20.0));
+    }
+
+    #[test]
+    fn fr_71_shield_reloads_when_the_time_reserve_is_used_up() {
+        let mut shield = Shield::new();
+        for frame in 0..100 {
+            assert!(shield.available(frame), "frame {frame}");
+            shield.end_frame(frame, true);
+        }
+        // f = 99: not available in frames 100 to 298, available in frame 299.
+        assert_eq!((shield.time, shield.strength), (0.0, 40.0));
+        assert_eq!(shield.ready_at, 299);
+        assert!(!shield.available(100) && !shield.available(298));
+        assert!(shield.available(299));
+        assert_eq!(
+            (shield.wait(100), shield.wait(298), shield.wait(299)),
+            (199, 1, 0)
+        );
+    }
+
+    #[test]
+    fn fr_71_shield_reloads_when_the_strength_is_used_up() {
+        let shield = broken_shield();
+        // The frame of the hit still counts as a frame with the shield up.
+        assert_eq!((shield.time, shield.strength), (99.0, 0.0));
+        assert_eq!(shield.ready_at, 207);
+        assert!(!shield.available(8) && !shield.available(206));
+        assert!(shield.available(207));
+        assert_eq!((shield.wait(8), shield.wait(207)), (199, 0));
+    }
+
+    #[test]
+    fn fr_71_reserves_do_not_change_during_the_reload() {
+        let mut shield = broken_shield();
+        for frame in 8..206 {
+            shield.end_frame(frame, false);
+            assert_eq!((shield.time, shield.strength), (99.0, 0.0), "{frame}");
+            assert_eq!(shield.ready_at, 207, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn fr_71_shield_is_full_when_the_reload_ends() {
+        let mut shield = broken_shield();
+        for frame in 8..207 {
+            shield.end_frame(frame, false);
+        }
+        assert_eq!((shield.time, shield.strength), (100.0, 40.0));
+        assert!(shield.available(207));
+        // Frame 207 is an ordinary frame again.
+        shield.end_frame(207, true);
+        assert_eq!((shield.time, shield.strength), (99.0, 40.0));
+        assert!(shield.available(208));
+    }
+
+    /// Robot 1 asks for the shield, the cannon and boost in every frame.
+    const SHIELD_AND_ATTACK: &str = "function update() return { shield = true, cannon = true, boost = true, throttle = 10 } end";
+
+    #[test]
+    fn fr_54_fr_55_available_shield_stops_fire_and_boost() {
+        let mut game = strike_match(SHIELD_AND_ATTACK);
+        for frame in 0..100 {
+            game.step();
+            assert!(game.robots()[0].shield, "frame {frame}");
+            assert_eq!(game.events().shots.len(), 0, "frame {frame}");
+            assert_eq!(game.events().boosted, Vec::<u32>::new(), "frame {frame}");
+        }
+        assert_eq!(game.robots()[0].shield_state.time, 0.0);
+    }
+
+    #[test]
+    fn fr_53_request_during_the_reload_leaves_the_robot_free_to_fire_and_boost() {
+        let mut game = strike_match(SHIELD_AND_ATTACK);
+        run_through(&mut game, 99);
+        // Frame 100: the shield reloads (FR-71), so the request does nothing.
+        game.step();
+        let robot = &game.robots()[0];
+        assert!(!robot.shield);
+        assert_eq!(game.events().shots.len(), 1);
+        assert_eq!(game.events().boosted, vec![1]);
+        assert_eq!(robot.boost_left, 99.0);
+        assert_eq!(robot.cannon.ammo, 4);
+    }
+
+    #[test]
+    fn fr_71_shield_goes_up_again_200_frames_after_it_ran_out() {
+        let mut game = strike_match("function update() return { shield = true } end");
+        // The time reserve is 0 after frame 99: down in frames 100 to 298.
+        for frame in 0..299 {
+            game.step();
+            assert_eq!(game.robots()[0].shield, frame < 100, "frame {frame}");
+        }
+        game.step();
+        let robot = &game.robots()[0];
+        assert!(robot.shield, "frame 299");
+        assert_eq!(
+            (robot.shield_state.time, robot.shield_state.strength),
+            (99.0, 40.0)
+        );
+    }
+
+    #[test]
+    fn fr_71_robot_that_does_not_ask_for_the_shield_keeps_it_full() {
+        let mut game = strike_match("function update() return {} end");
+        run_through(&mut game, 10);
+        assert_eq!(game.robots()[0].shield_state, Shield::new());
+        assert_eq!(game.robots()[1].shield_state, Shield::new());
     }
 
     #[test]

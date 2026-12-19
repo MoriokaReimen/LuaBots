@@ -1320,3 +1320,79 @@ fn ac_98_own_bullet_passes_through_own_missile() {
         "robot 2: hp=73 x=500.00 y=300.00 angle=0.00",
     );
 }
+
+// --- Shield limits ---
+
+#[test]
+fn ac_100_shield_reloads_for_200_frames_when_its_time_is_used_up() {
+    check_stderr(
+        "duel.layout",
+        &["shield-time-probe.lua", "idle.lua"],
+        &[
+            "robot 1: 100 true 0.0 40.0 199",
+            "robot 1: 101 false 0.0 40.0 198",
+            "robot 1: 299 false 100.0 40.0 0",
+            "robot 1: 300 true 99.0 40.0 0",
+        ],
+    );
+}
+
+#[test]
+fn ac_101_robot_fires_while_its_shield_reloads() {
+    check_line(
+        "duel.layout",
+        &["shield-then-fire.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=60 x=500.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_102_shield_without_strength_reloads_and_stops_nothing() {
+    check_line(
+        "face-off.layout",
+        &["shield-breaker.lua", "shield-always.lua"],
+        "robot 2",
+        "robot 2: hp=98 x=500.00 y=300.00 angle=3.14",
+    );
+}
+
+#[test]
+fn ac_103_time_reserve_recovers_while_the_shield_is_down() {
+    check_stderr(
+        "duel.layout",
+        &["shield-recover-probe.lua", "idle.lua"],
+        &["robot 1: 50.0", "robot 1: 70.0"],
+    );
+}
+
+#[test]
+fn ac_104_strength_drops_by_the_stopped_damage_and_recovers() {
+    let (stdout, stderr, code) = sim(
+        "face-off.layout",
+        &["cannon-once.lua", "shield-strength-probe.lua"],
+    );
+    assert_eq!(
+        (stderr.as_str(), code),
+        ("robot 2: 20.0\nrobot 2: 30.0\n", 0),
+        "stdout: {stdout}"
+    );
+    let found: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.starts_with("robot 2"))
+        .collect();
+    assert_eq!(
+        found,
+        ["robot 2: hp=100 x=500.00 y=300.00 angle=3.14"],
+        "stdout: {stdout}"
+    );
+}
+
+#[test]
+fn ac_105_input_self_has_the_shield_reserves() {
+    check_stderr(
+        "duel.layout",
+        &["shield-self-probe.lua", "idle.lua"],
+        &["robot 1: frame 0: 100.0 40.0 0"],
+    );
+}

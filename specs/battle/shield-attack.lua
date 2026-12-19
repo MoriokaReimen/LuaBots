@@ -4,5 +4,6 @@ function update(input)
     error(string.format("%d %d %d %d %d %d %d", s.cannon.ammo, s.cannon.wait,
       s.machine_gun.ammo, s.machine_gun.wait, s.missile.ammo, s.missile.wait, s.melee.wait), 0)
   end
-  return { shield = true, cannon = true, machine_gun = true, missile = true, melee = true }
+  local attack = input.frame < 50
+  return { shield = true, cannon = attack, machine_gun = attack, missile = attack, melee = attack }
 end
