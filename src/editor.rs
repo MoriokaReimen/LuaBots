@@ -1,14 +1,14 @@
 //! The logic behind the buttons of the Code editor screen (Code editor FR-4
-//! and FR-6 to FR-10): building the player's code and saving and loading the
-//! file `player.lua`. The window code only shows what these functions return.
+//! and FR-6 to FR-10): building the player's code and saving and loading its
+//! file. The window code only shows what these functions return.
 
 use std::fs;
 use std::path::Path;
 
 use crate::script::Script;
 
-/// Name of the player's file; status messages use it whatever the directory
-/// is (FR-10).
+/// Name of the player's file at the start (FR-4); the messages of `Build`
+/// and `Play` name the code with it, whatever the file is (FR-10).
 pub const FILE_NAME: &str = "player.lua";
 
 /// The code the editor starts with when the file cannot be read (FR-4, Game
@@ -17,18 +17,6 @@ pub const TEMPLATE: &str = include_str!("../bots/template.lua");
 
 /// Status line after a successful `Build` (FR-6).
 pub const BUILD_OK: &str = "build ok";
-
-/// Status line after a successful `Save` (FR-7).
-pub const SAVED: &str = "saved player.lua";
-
-/// Status line after a successful `Load` (FR-8).
-pub const LOADED: &str = "loaded player.lua";
-
-/// Status line when `Save` cannot write the file (FR-7).
-pub const CANNOT_WRITE: &str = "error: player.lua: cannot write file";
-
-/// Status line when `Load` cannot read the file as UTF-8 text (FR-8).
-pub const CANNOT_READ: &str = "error: player.lua: cannot read file";
 
 /// Loads `code` as the Lua file `player.lua` of robot ID 1 without calling
 /// `update` (FR-6); `Build` and `Play` both use it (FR-9).
@@ -52,35 +40,49 @@ pub fn build(code: &str, seed: u64) -> Result<Script, String> {
     })
 }
 
-/// Writes `code` to `player.lua` in the directory `dir`, replacing the file
-/// (FR-7).
+/// The name of the file `path` without its directory, as the status messages
+/// of `Save` and `Load` show it (FR-10).
+fn name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
+/// Writes `code` to the file `path`, replacing it (FR-7).
 ///
-/// Returns the status line: [`SAVED`], or [`CANNOT_WRITE`] when the file
-/// cannot be written (e.g. `dir` does not exist).
-pub fn save(dir: &Path, code: &str) -> String {
-    match fs::write(dir.join(FILE_NAME), code) {
-        Ok(()) => SAVED.to_string(),
-        Err(_) => CANNOT_WRITE.to_string(),
+/// Returns the status line: `saved <file name>`, or
+/// `error: <file name>: cannot write file` when the file cannot be written
+/// (e.g. its directory does not exist).
+pub fn save(path: &Path, code: &str) -> String {
+    match fs::write(path, code) {
+        Ok(()) => format!("saved {}", name(path)),
+        Err(_) => format!("error: {}: cannot write file", name(path)),
     }
 }
 
-/// Reads `player.lua` in the directory `dir` (FR-8).
+/// Reads the file `path` (FR-8).
 ///
 /// Returns the content of the file, unchanged; the status line is then
-/// [`LOADED`].
+/// [`loaded`].
 ///
 /// # Errors
-/// Returns the status line [`CANNOT_READ`] when the file is missing or is not
-/// UTF-8 text; the caller then keeps its code.
-pub fn load(dir: &Path) -> Result<String, String> {
-    fs::read_to_string(dir.join(FILE_NAME)).map_err(|_| CANNOT_READ.to_string())
+/// Returns the status line `error: <file name>: cannot read file` when the
+/// file is missing or is not UTF-8 text; the caller then keeps its code.
+pub fn load(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|_| format!("error: {}: cannot read file", name(path)))
+}
+
+/// The status line after a successful `Load` of the file `path` (FR-8):
+/// `loaded <file name>`, with the name of the file without its directory
+/// (FR-10).
+pub fn loaded(path: &Path) -> String {
+    format!("loaded {}", name(path))
 }
 
 /// The code the editor shows when the command starts (FR-4): the content of
 /// `player.lua` in the directory `dir` if it can be read as UTF-8 text,
 /// otherwise [`TEMPLATE`].
 pub fn start_code(dir: &Path) -> String {
-    load(dir).unwrap_or_else(|_| TEMPLATE.to_string())
+    load(&dir.join(FILE_NAME)).unwrap_or_else(|_| TEMPLATE.to_string())
 }
 
 #[cfg(test)]
@@ -98,13 +100,28 @@ mod tests {
     const NO_UPDATE: &str = "player.lua: function 'update' is not defined";
 
     #[test]
-    fn fr_10_status_texts_name_player_lua() {
+    fn fr_10_build_texts_name_player_lua() {
         assert_eq!(FILE_NAME, "player.lua");
         assert_eq!(BUILD_OK, "build ok");
-        assert_eq!(SAVED, "saved player.lua");
-        assert_eq!(LOADED, "loaded player.lua");
-        assert_eq!(CANNOT_WRITE, "error: player.lua: cannot write file");
-        assert_eq!(CANNOT_READ, "error: player.lua: cannot read file");
+    }
+
+    #[test]
+    fn fr_8_fr_10_loaded_names_the_file_without_its_directory() {
+        assert_eq!(
+            loaded(Path::new("/some/dir/hunter.lua")),
+            "loaded hunter.lua"
+        );
+        assert_eq!(loaded(Path::new("bots/player.lua")), "loaded player.lua");
+    }
+
+    #[test]
+    fn fr_8_loaded_of_a_bare_file_name_is_that_name() {
+        assert_eq!(loaded(Path::new("hunter.lua")), "loaded hunter.lua");
+    }
+
+    #[test]
+    fn fr_8_loaded_keeps_spaces_in_the_file_name() {
+        assert_eq!(loaded(Path::new("/a b/my bot.lua")), "loaded my bot.lua");
     }
 
     #[test]

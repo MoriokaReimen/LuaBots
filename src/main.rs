@@ -7,7 +7,7 @@
 mod cards;
 mod edit_area;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -295,6 +295,7 @@ async fn run(seed: u64) {
     // Lives across the screens and matches (Code editor FR-3 to FR-5).
     let mut code = Code {
         area: EditArea::new(&editor::start_code(Path::new("."))),
+        file: PathBuf::from(editor::FILE_NAME),
         status: String::new(),
     };
     let mut screen = Some(Screen::Welcome);
@@ -333,10 +334,12 @@ fn welcome(picture: &Texture2D) -> Option<Screen> {
     }
 }
 
-/// The player's code and the status line of the Code editor (Code editor
-/// FR-3, FR-5).
+/// The player's code, its file and the status line of the Code editor (Code
+/// editor FR-3, FR-5).
 struct Code {
     area: EditArea,
+    /// The file `Save` writes to: the one `Load` read last (FR-7, FR-8).
+    file: PathBuf,
     status: String,
 }
 
@@ -365,25 +368,35 @@ impl Code {
         if is_key_pressed(KeyCode::Escape) {
             return None;
         }
-        let dir = Path::new(".");
         match clicked {
             Some(0) => {
                 self.status = build_status(editor::build(self.area.buffer.text(), seed).map(drop))
             }
-            Some(1) => self.status = editor::save(dir, self.area.buffer.text()),
-            Some(2) => self.load(dir),
+            Some(1) => self.status = editor::save(&self.file, self.area.buffer.text()),
+            Some(2) => self.load(),
             Some(3) => return Some(self.play(seed)),
             _ => {}
         }
         Some(Screen::Editor)
     }
 
-    /// `Load` (Code editor FR-8): the code stays when the file cannot be read.
-    fn load(&mut self, dir: &Path) {
-        self.status = match editor::load(dir) {
+    /// `Load` (Code editor FR-8, FR-20, FR-21): reads the file chosen in the
+    /// dialog; nothing changes on cancel, and the code and the file stay when
+    /// the chosen file cannot be read.
+    fn load(&mut self) {
+        // Absolute, because the dialog may not resolve `.` from this process.
+        let start = std::env::current_dir().unwrap_or_default();
+        let dialog = rfd::FileDialog::new()
+            .add_filter("Lua", &["lua"])
+            .set_directory(start);
+        let Some(path) = dialog.pick_file() else {
+            return;
+        };
+        self.status = match editor::load(&path) {
             Ok(text) => {
                 self.area.load(&text);
-                editor::LOADED.to_string()
+                self.file = path;
+                editor::loaded(&self.file)
             }
             Err(message) => message,
         };

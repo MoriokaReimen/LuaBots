@@ -1,17 +1,17 @@
 //! Integration tests for `specs/code-editor/requirement.md`: the file ACs
-//! (AC-6 to AC-9), the edit area (AC-11 to AC-13), the syntax highlighting
+//! (AC-6 to AC-9 and AC-21), the edit area (AC-11 to AC-13), the syntax highlighting
 //! (AC-14 to AC-16) and the automatic format (AC-17 to AC-19).
 //!
 //! The feature adds no command and no argument, so these call the library
 //! functions behind `Save`, `Load`, the start of the editor and the edit
-//! area. AC-1 to AC-5 are unit tests in `src/editor.rs`; AC-10 and AC-20 are
-//! manual.
+//! area. AC-1 to AC-5 are unit tests in `src/editor.rs`; AC-10, AC-20 and
+//! AC-22 (the file dialog of `Load`) are manual.
 
 use std::fs;
 use std::path::PathBuf;
 
 use luabots::buffer::TextBuffer;
-use luabots::editor::{TEMPLATE, load, save, start_code};
+use luabots::editor::{TEMPLATE, load, loaded, save, start_code};
 use luabots::formatter::{format, format_with_cursor};
 use luabots::highlight::Class::{Comment, Keyword, Number, Other, String as Str};
 use luabots::highlight::{Class, classify};
@@ -38,52 +38,88 @@ fn dir_with_file(name: &str, bytes: &[u8]) -> PathBuf {
 
 #[test]
 fn ac_6_save_writes_player_lua_and_load_reads_it_back() {
-    let dir = empty_dir("ac-6");
-    assert_eq!(save(&dir, CODE), "saved player.lua");
-    let bytes = fs::read(dir.join("player.lua")).expect("player.lua exists");
+    let path = empty_dir("ac-6").join("player.lua");
+    assert_eq!(save(&path, CODE), "saved player.lua");
+    let bytes = fs::read(&path).expect("player.lua exists");
     assert_eq!(bytes, CODE.as_bytes());
-    assert_eq!(load(&dir), Ok(CODE.to_string()));
+    assert_eq!(load(&path), Ok(CODE.to_string()));
+    assert_eq!(loaded(&path), "loaded player.lua");
 }
 
 #[test]
 fn fr_7_save_replaces_the_file_and_keeps_crlf_and_the_missing_newline() {
-    let dir = dir_with_file(
+    let path = dir_with_file(
         "fr-7-replace",
         b"old content that is longer than the new one\n",
-    );
+    )
+    .join("player.lua");
     let code = "function update()\r\n  return {}\r\nend";
-    assert_eq!(save(&dir, code), "saved player.lua");
-    let bytes = fs::read(dir.join("player.lua")).expect("player.lua exists");
+    assert_eq!(save(&path, code), "saved player.lua");
+    let bytes = fs::read(&path).expect("player.lua exists");
     assert_eq!(bytes, code.as_bytes());
-    assert_eq!(load(&dir), Ok(code.to_string()));
+    assert_eq!(load(&path), Ok(code.to_string()));
 }
 
 #[test]
 fn fr_7_fr_8_empty_code_is_saved_and_loaded_as_an_empty_file() {
-    let dir = empty_dir("fr-7-empty");
-    assert_eq!(save(&dir, ""), "saved player.lua");
-    let bytes = fs::read(dir.join("player.lua")).expect("player.lua exists");
+    let path = empty_dir("fr-7-empty").join("player.lua");
+    assert_eq!(save(&path, ""), "saved player.lua");
+    let bytes = fs::read(&path).expect("player.lua exists");
     assert_eq!(bytes, b"");
-    assert_eq!(load(&dir), Ok(String::new()));
+    assert_eq!(load(&path), Ok(String::new()));
 }
 
 #[test]
 fn ac_7_save_into_a_missing_directory_cannot_write() {
     let dir = empty_dir("ac-7").join("missing");
-    assert_eq!(save(&dir, CODE), "error: player.lua: cannot write file");
+    assert_eq!(
+        save(&dir.join("player.lua"), CODE),
+        "error: player.lua: cannot write file"
+    );
+    assert!(!dir.exists());
+}
+
+#[test]
+fn fr_7_fr_10_save_that_cannot_write_names_the_file_without_its_directory() {
+    let dir = empty_dir("fr-7-name").join("missing");
+    assert_eq!(
+        save(&dir.join("hunter.lua"), CODE),
+        "error: hunter.lua: cannot write file"
+    );
     assert!(!dir.exists());
 }
 
 #[test]
 fn ac_8_load_without_player_lua_cannot_read() {
     let dir = empty_dir("ac-8-missing");
-    assert_eq!(load(&dir), Err(CANNOT_READ.to_string()));
+    assert_eq!(load(&dir.join("player.lua")), Err(CANNOT_READ.to_string()));
 }
 
 #[test]
 fn ac_8_load_of_a_file_that_is_not_utf8_cannot_read() {
     let dir = dir_with_file("ac-8-not-utf8", &[0xFF, 0xFE]);
-    assert_eq!(load(&dir), Err(CANNOT_READ.to_string()));
+    assert_eq!(load(&dir.join("player.lua")), Err(CANNOT_READ.to_string()));
+}
+
+#[test]
+fn ac_21_load_and_save_use_hunter_lua_and_leave_no_player_lua() {
+    let dir = empty_dir("ac-21");
+    let path = dir.join("hunter.lua");
+    fs::write(&path, CODE).expect("hunter.lua is written");
+    assert_eq!(load(&path), Ok(CODE.to_string()));
+    assert_eq!(loaded(&path), "loaded hunter.lua");
+    assert_eq!(save(&path, "x = 1"), "saved hunter.lua");
+    assert_eq!(fs::read(&path).expect("hunter.lua exists"), b"x = 1");
+    assert!(!dir.join("player.lua").exists());
+}
+
+#[test]
+fn ac_21_load_of_missing_lua_names_that_file() {
+    let dir = empty_dir("ac-21-missing");
+    assert_eq!(
+        load(&dir.join("missing.lua")),
+        Err("error: missing.lua: cannot read file".to_string())
+    );
 }
 
 #[test]
