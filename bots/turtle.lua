@@ -1,5 +1,6 @@
 -- Never drives: turns its hull toward the nearest enemy in view and fires the cannon and the machine gun at it.
--- Keeps its shield up instead while a bullet of another robot is in view. Turns on the spot to search.
+-- Raises its shield instead against a shell or missile that comes at its front, and shoots at a missile
+-- that comes at it with the machine gun. Turns on the spot to search.
 -- The nearest enemy in view and its distance; nil when no enemy is in view
 local function nearest(me, enemies)
   local target, best = nil, math.huge
@@ -16,27 +17,66 @@ local function turn_toward(me, angle)
   return diff / (math.pi / 20) * 100
 end
 
--- Whether a bullet of another robot is in view
-local function under_fire(me, bullets)
+-- Whether (x, y) is within 60 degrees of the hull's direction: the front, which the shield covers
+local function in_front(me, x, y)
+  local off = (math.atan(y - me.y, x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
+  return math.abs(off) <= math.pi / 3
+end
+
+-- Whether a cannon shell or a missile of another robot comes at our front: within 150, flying toward us
+-- on a path that passes within 40 of our center. The shield stops our own attacks, and its time and
+-- strength are limited, so it is raised only while this holds and never for machine gun bullets.
+local function threatened(me, bullets)
+  if me.shield_wait > 0 then return false end -- reloading: a request would do nothing
   for _, b in ipairs(bullets) do
-    if b.owner ~= me.id then return true end
+    local dx, dy = b.x - me.x, b.y - me.y
+    local speed = math.sqrt(b.vx * b.vx + b.vy * b.vy)
+    if b.owner ~= me.id and b.type ~= "machine_gun" and dx * dx + dy * dy < 150 ^ 2
+      and dx * b.vx + dy * b.vy < 0 and math.abs(dx * b.vy - dy * b.vx) < 40 * speed
+      and in_front(me, b.x, b.y) then
+      return true
+    end
   end
   return false
 end
 
+-- The nearest missile of another robot that comes at us: within 250, flying toward us on a path that
+-- passes within 60 of our center; nil when there is none
+local function incoming_missile(me, bullets)
+  local nearest, best = nil, 250 ^ 2
+  for _, b in ipairs(bullets) do
+    local dx, dy = b.x - me.x, b.y - me.y
+    local speed = math.sqrt(b.vx * b.vx + b.vy * b.vy)
+    if b.owner ~= me.id and b.type == "missile" and dx * dx + dy * dy < best
+      and dx * b.vx + dy * b.vy < 0 and math.abs(dx * b.vy - dy * b.vx) < 60 * speed then
+      nearest, best = b, dx * dx + dy * dy
+    end
+  end
+  return nearest
+end
+
+-- Shoots down a missile that comes at us: aims the turret at it and fires the machine gun, and nothing
+-- else, once the turret points at it within 10 degrees. Not while the shield is up: it stops our guns.
+local function shoot_missiles(me, bullets, out)
+  local m = not out.shield and incoming_missile(me, bullets)
+  if not m then return end
+  out.aim = math.deg(math.atan(m.y - me.y, m.x - me.x))
+  out.cannon, out.missile = false, false
+  out.machine_gun = math.abs((me.turret - out.aim + 180) % 360 - 180) <= 10
+end
+
 function update(input)
   local me = input.self
-  local shield = under_fire(me, input.bullets)
+  local shield = threatened(me, input.bullets)
+  local out = { turn = 50, shield = shield } -- search on the spot
   local target = nearest(me, input.enemies)
-  if not target then return { turn = 50, shield = shield } end -- search on the spot
-
-  local to_enemy = math.atan(target.y - me.y, target.x - me.x)
-  -- The shield forbids attacking, so the guns fire only while it is down
-  return {
-    turn = turn_toward(me, to_enemy),
-    aim = math.deg(to_enemy),
-    shield = shield,
-    cannon = not shield,
-    machine_gun = not shield
-  }
+  if target then
+    local to_enemy = math.atan(target.y - me.y, target.x - me.x)
+    out.turn = turn_toward(me, to_enemy)
+    out.aim = math.deg(to_enemy)
+    -- The shield forbids attacking, so the guns fire only while it is down
+    out.cannon, out.machine_gun = not shield, not shield
+  end
+  shoot_missiles(me, input.bullets, out)
+  return out
 end
