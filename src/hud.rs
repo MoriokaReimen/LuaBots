@@ -2,7 +2,7 @@
 //! they are unit-tested without a display (`specs/game-window/requirement.md`).
 
 use crate::arena::{FIELD_HEIGHT, FIELD_WIDTH, ROBOT_RADIUS};
-use crate::battle::{BOOST_MAX, BulletKind, MAX_FRAMES};
+use crate::battle::{BOOST_MAX, BulletKind, MAX_FRAMES, SHIELD_STRENGTH, SHIELD_TIME};
 
 /// Scale and position of the field in a window (FR-9).
 ///
@@ -60,15 +60,15 @@ pub fn hp_color(hp: i32) -> HpColor {
     }
 }
 
-/// What one bar row of a status card shows (FR-34, FR-35).
+/// What one bar row of a status card shows (FR-34, FR-35, FR-62).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     /// Filled part of the bar, 0 to 1.
     pub fraction: f64,
     /// The value text right of the bar.
     pub text: String,
-    /// The bar is orange: the weapon is reloading (FR-34) or boost is
-    /// unavailable (FR-35). A reloading weapon's bar has no segments.
+    /// The bar is orange: the weapon is reloading (FR-34), boost is
+    /// unavailable (FR-35) or the shield reloads (FR-62). A reloading weapon's bar has no segments.
     pub orange: bool,
 }
 
@@ -112,6 +112,33 @@ pub fn boost_row(reserve: f64, unavailable: bool) -> Row {
             percent
         },
         orange: unavailable,
+    }
+}
+
+/// The `SHD` row of a status card (FR-62).
+///
+/// `time` is the shield's time reserve (0 to 100), `strength` its strength
+/// (0 to 40) and `wait` the frames until it is available (`shield_wait` of
+/// Battle FR-40). With `wait` 0 the row is the smaller of `time / 100` and
+/// `strength / 40`, and `<p>%` with `<p>` that fraction times 100, rounded
+/// down. Otherwise the shield reloads: the row is `1 − wait / 200`,
+/// `RELOAD <s>s` (`<s>` is `wait / 20` with one decimal) and orange.
+pub fn shield_row(time: f64, strength: f64, wait: u32) -> Row {
+    if wait > 0 {
+        return Row {
+            // 200 frames: the shield's reload (Battle FR-71).
+            fraction: 1.0 - f64::from(wait) / 200.0,
+            text: format!("RELOAD {:.1}s", f64::from(wait) / 20.0),
+            orange: true,
+        };
+    }
+    let fraction = (time / SHIELD_TIME).min(strength / SHIELD_STRENGTH);
+    // Multiplied before the division: 29.0 / 100.0 * 100.0 is below 29.
+    let percent = (time * 100.0 / SHIELD_TIME).min(strength * 100.0 / SHIELD_STRENGTH);
+    Row {
+        fraction,
+        text: format!("{}%", percent.floor()),
+        orange: false,
     }
 }
 
@@ -714,6 +741,50 @@ mod tests {
         assert_row(&boost_row(100.0, false), 1.0, "100%", false);
         assert_row(&boost_row(99.5, true), 0.995, "RECHARGE 99%", true);
         assert_row(&boost_row(0.0, true), 0.0, "RECHARGE 0%", true);
+    }
+
+    #[test]
+    fn fr_62_available_shield_rows_of_ac_54() {
+        assert_row(&shield_row(100.0, 40.0, 0), 1.0, "100%", false);
+        assert_row(&shield_row(50.0, 40.0, 0), 0.5, "50%", false);
+        assert_row(&shield_row(80.0, 10.0, 0), 0.25, "25%", false);
+        assert_row(&shield_row(99.5, 40.0, 0), 0.995, "99%", false);
+    }
+
+    #[test]
+    fn fr_62_reloading_shield_row_of_ac_54() {
+        assert_row(&shield_row(0.0, 40.0, 150), 0.25, "RELOAD 7.5s", true);
+    }
+
+    #[test]
+    fn fr_62_smaller_of_time_and_strength_decides() {
+        // Time is the smaller fraction, then strength, then both are equal.
+        assert_row(&shield_row(25.0, 30.0, 0), 0.25, "25%", false);
+        assert_row(&shield_row(75.0, 20.0, 0), 0.5, "50%", false);
+        assert_row(&shield_row(50.0, 20.0, 0), 0.5, "50%", false);
+    }
+
+    #[test]
+    fn fr_62_shield_percentage_is_rounded_down() {
+        assert_row(&shield_row(100.0, 39.9, 0), 0.9975, "99%", false);
+        assert_row(&shield_row(0.5, 40.0, 0), 0.005, "0%", false);
+    }
+
+    #[test]
+    fn fr_62_shield_percentage_of_a_whole_reserve_is_exact() {
+        assert_row(&shield_row(29.0, 40.0, 0), 0.29, "29%", false);
+        assert_row(&shield_row(57.0, 40.0, 0), 0.57, "57%", false);
+        assert_row(&shield_row(58.0, 40.0, 0), 0.58, "58%", false);
+    }
+
+    #[test]
+    fn fr_62_shield_reload_limits() {
+        // Just used up: an empty bar, whatever reserve and strength are.
+        assert_row(&shield_row(100.0, 0.0, 200), 0.0, "RELOAD 10.0s", true);
+        assert_row(&shield_row(0.0, 40.0, 200), 0.0, "RELOAD 10.0s", true);
+        // Seconds have exactly one decimal.
+        assert_row(&shield_row(0.0, 40.0, 100), 0.5, "RELOAD 5.0s", true);
+        assert_row(&shield_row(0.0, 40.0, 1), 0.995, "RELOAD 0.1s", true);
     }
 
     #[test]
