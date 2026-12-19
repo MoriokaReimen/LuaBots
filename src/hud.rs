@@ -228,7 +228,7 @@ pub fn flash_shown(frames: u32, fired_at: u32) -> bool {
     frames.checked_sub(fired_at + 1).is_some_and(|age| age < 2)
 }
 
-/// The picture of `impact.png` used for an impact (FR-40).
+/// The picture of `blast.png` or `spark.png` used for an impact (FR-40).
 ///
 /// `frames` is the number of frames simulated so far and `stopped_at` the
 /// index of the frame in which the bullet stopped. Returns the index of the
@@ -237,6 +237,26 @@ pub fn flash_shown(frames: u32, fired_at: u32) -> bool {
 pub fn impact_picture(frames: u32, stopped_at: u32) -> Option<usize> {
     let age = frames.checked_sub(stopped_at + 1)?;
     (age < 4).then_some(age as usize)
+}
+
+/// The angle a bullet is drawn at (FR-15).
+///
+/// (`vx`, `vy`) is the velocity of the bullet. Returns its flight direction
+/// in radians, `atan2(vy, vx)`.
+pub fn bullet_angle(vx: f64, vy: f64) -> f64 {
+    vy.atan2(vx)
+}
+
+/// The sides of the squares a weapon's bullet and impact are drawn as
+/// (FR-15, FR-40).
+///
+/// Returns (bullet side, impact side) in field units: (24, 48) for the
+/// cannon and (12, 24) for the machine gun.
+pub fn effect_size(kind: BulletKind) -> (f64, f64) {
+    match kind {
+        BulletKind::Cannon => (24.0, 48.0),
+        BulletKind::MachineGun => (12.0, 24.0),
+    }
 }
 
 /// The center of a boost flame (FR-41).
@@ -387,6 +407,26 @@ mod tests {
         assert_eq!(impact_picture(1, 0), Some(0));
         assert_eq!(impact_picture(0, 0), None);
         assert_eq!(impact_picture(3, 10), None);
+    }
+
+    #[test]
+    fn fr_15_bullet_angles_of_ac_39() {
+        assert!(bullet_angle(600.0, 0.0).abs() < 1e-6);
+        assert!((bullet_angle(0.0, 400.0) - PI / 2.0).abs() < 1e-6);
+        assert!((bullet_angle(-600.0, 0.0) - PI).abs() < 1e-6);
+        assert!((bullet_angle(0.0, -400.0) + PI / 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fr_15_bullet_angle_of_a_diagonal_flight() {
+        assert!((bullet_angle(300.0, 300.0) - PI / 4.0).abs() < 1e-6);
+        assert!((bullet_angle(-300.0, -300.0) + 0.75 * PI).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fr_15_fr_40_effect_sizes_of_ac_40() {
+        assert_eq!(effect_size(BulletKind::Cannon), (24.0, 48.0));
+        assert_eq!(effect_size(BulletKind::MachineGun), (12.0, 24.0));
     }
 
     #[test]
