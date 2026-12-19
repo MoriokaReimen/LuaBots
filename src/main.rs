@@ -22,8 +22,10 @@ use macroquad::prelude::*;
 
 use crate::edit_area::EditArea;
 
-/// Height of the seed and clock line, in field units (FR-17).
+/// Height of the clock, in field units (FR-17).
 const TEXT_SIZE: f64 = 36.0;
+/// Height of the seed line, in field units (FR-17).
+const SEED_SIZE: f64 = 20.0;
 /// Text size of the banner.
 const BANNER_SIZE: u16 = 96;
 
@@ -74,22 +76,22 @@ fn team_color(id: u32) -> Color {
     }
 }
 
-/// The sprites, built into the binary and scaled without smoothing (FR-22).
+/// The sprites, built into the binary and each with its smaller levels (FR-22).
 struct Sprites {
-    player: Texture2D,
-    enemy: Texture2D,
-    turret_player: Texture2D,
-    turret_enemy: Texture2D,
-    flash: Texture2D,
-    impact: Texture2D,
-    flame: Texture2D,
-    floor: Texture2D,
-    rock: Texture2D,
-    hill: Texture2D,
-    welcome: Texture2D,
-    shell: Texture2D,
-    round: Texture2D,
-    explosion: Texture2D,
+    player: Picture,
+    enemy: Picture,
+    turret_player: Picture,
+    turret_enemy: Picture,
+    flash: Picture,
+    impact: Picture,
+    flame: Picture,
+    floor: Picture,
+    rock: Picture,
+    hill: Picture,
+    welcome: Picture,
+    shell: Picture,
+    round: Picture,
+    explosion: Picture,
 }
 
 impl Sprites {
@@ -114,11 +116,32 @@ impl Sprites {
     }
 }
 
-/// The texture of the PNG file `bytes`, with sharp pixels (FR-22).
-fn sprite(bytes: &[u8]) -> Texture2D {
-    let texture = Texture2D::from_file_with_format(bytes, None);
-    texture.set_filter(FilterMode::Nearest);
-    texture
+/// One picture in its levels 0 to 3 (FR-22): level 0 is the PNG file and
+/// each next level has half the width and height of the one before.
+struct Picture([Texture2D; 4]);
+
+impl Picture {
+    /// The level to draw a part of this picture from: the part is `pixels`
+    /// wide at level 0 and `on_screen` pixels wide in the window.
+    fn level(&self, pixels: f32, on_screen: f32) -> &Texture2D {
+        &self.0[hud::picture_level(pixels.into(), on_screen.into())]
+    }
+}
+
+/// The levels of the PNG file `bytes`, scaled with smoothing (FR-22).
+fn sprite(bytes: &[u8]) -> Picture {
+    // The file is built into the binary and is a valid PNG picture.
+    let image = Image::from_file_with_format(bytes, None).expect("built-in picture");
+    let (mut width, mut height, mut rgba) = (image.width, image.height, image.bytes);
+    Picture(std::array::from_fn(|level| {
+        if level > 0 {
+            rgba = hud::halve(width.into(), height.into(), &rgba);
+            (width, height) = (width / 2, height / 2);
+        }
+        let texture = Texture2D::from_rgba8(width, height, &rgba);
+        texture.set_filter(FilterMode::Linear);
+        texture
+    }))
 }
 
 /// Where the field is drawn in the window (FR-9).
@@ -149,15 +172,19 @@ impl View {
         length as f32 * self.scale
     }
 
-    /// Draws `texture` as a square of field side `side` centered on the
-    /// field point (`x`, `y`). `part` is the source rectangle in the texture
-    /// (all of it when `None`) and the rotation in radians.
-    fn sprite(&self, texture: &Texture2D, x: f64, y: f64, side: f64, part: (Option<Rect>, f32)) {
+    /// Draws `picture` as a square of field side `side` centered on the
+    /// field point (`x`, `y`). `part` is the index of the drawn picture when
+    /// the file is a row of square pictures as high as the file (all of the
+    /// file when `None`) and the rotation in radians.
+    fn sprite(&self, picture: &Picture, x: f64, y: f64, side: f64, part: (Option<usize>, f32)) {
         let (x, y) = self.point(x, y);
         let side = self.len(side);
+        let whole = &picture.0[0];
+        let pixels = part.0.map_or(whole.width(), |_| whole.height());
+        let texture = picture.level(pixels, side);
         let params = DrawTextureParams {
             dest_size: Some(vec2(side, side)),
-            source: part.0,
+            source: part.0.map(|index| row_picture(texture, index)),
             rotation: part.1,
             ..Default::default()
         };
@@ -165,26 +192,32 @@ impl View {
     }
 
     /// Covers the field rectangle at (`x`, `y`) of size `width` × `height`
-    /// with `texture`, one texture pixel per field unit, repeated from the
-    /// top-left corner and cut at the right and bottom edges (FR-12).
-    fn tiles(&self, texture: &Texture2D, x: f64, y: f64, width: f64, height: f64) {
-        let (tile_w, tile_h) = (f64::from(texture.width()), f64::from(texture.height()));
+    /// with `picture`, drawn as a square of field side `tile` whatever its
+    /// pixel size is, repeated from the top-left corner and cut at the right
+    /// and bottom edges (FR-12).
+    fn tiles(&self, picture: &Picture, tile: f64, (x, y): (f64, f64), (width, height): (f64, f64)) {
+        let texture = picture.level(picture.0[0].width(), self.len(tile));
+        // Texture pixels per field unit, so a cut tile shows the matching part.
+        let (px_w, px_h) = (
+            f64::from(texture.width()) / tile,
+            f64::from(texture.height()) / tile,
+        );
         let mut dy = 0.0;
         while dy < height {
-            let h = tile_h.min(height - dy);
+            let h = tile.min(height - dy);
             let mut dx = 0.0;
             while dx < width {
-                let w = tile_w.min(width - dx);
+                let w = tile.min(width - dx);
                 let (left, top) = self.point(x + dx, y + dy);
                 let params = DrawTextureParams {
                     dest_size: Some(vec2(self.len(w), self.len(h))),
-                    source: Some(Rect::new(0.0, 0.0, w as f32, h as f32)),
+                    source: Some(Rect::new(0.0, 0.0, (w * px_w) as f32, (h * px_h) as f32)),
                     ..Default::default()
                 };
                 draw_texture_ex(texture, left, top, WHITE, params);
-                dx += tile_w;
+                dx += tile;
             }
-            dy += tile_h;
+            dy += tile;
         }
     }
 }
@@ -194,7 +227,7 @@ fn main() -> ExitCode {
     println!("seed: {seed}");
     let conf = Conf {
         window_title: "LuaBots".to_string(),
-        window_width: FIELD_WIDTH as i32,
+        window_width: (hud::PANEL_WIDTH + FIELD_WIDTH) as i32,
         window_height: FIELD_HEIGHT as i32,
         window_resizable: true,
         ..Default::default()
@@ -325,15 +358,17 @@ async fn run(seed: u64) {
 
 /// Draws the Welcome Page with its background `picture` (FR-25) and returns
 /// the next screen, `None` to end the command (FR-26, FR-27).
-fn welcome(picture: &Texture2D) -> Option<Screen> {
-    let scale = (screen_width() / picture.width()).min(screen_height() / picture.height());
-    let (width, height) = (picture.width() * scale, picture.height() * scale);
+fn welcome(picture: &Picture) -> Option<Screen> {
+    // The logical size 320 × 240 gives the scale, whatever the pixel size is.
+    let scale = (screen_width() / 320.0).min(screen_height() / 240.0);
+    let (width, height) = (320.0 * scale, 240.0 * scale);
     let (center, top) = (screen_width() / 2.0, (screen_height() - height) / 2.0);
     let params = DrawTextureParams {
         dest_size: Some(vec2(width, height)),
         ..Default::default()
     };
-    draw_texture_ex(picture, center - width / 2.0, top, WHITE, params);
+    let texture = picture.level(picture.0[0].width(), width);
+    draw_texture_ex(texture, center - width / 2.0, top, WHITE, params);
     centered_text("LuaBots", center, top + height / 6.0, 40.0 * scale);
     let start = button("Start Game", center, top + height * 0.75, 16.0 * scale);
     if is_key_pressed(KeyCode::Escape) {
@@ -445,7 +480,8 @@ fn play(mut playing: Box<Playing>, seed: u64, sprites: &Sprites) -> Option<Scree
     let view = View::current();
     draw_field(game, sprites, &view);
     draw_view_circles(game, &view);
-    // Texts and cards go between the field and the units (FR-21).
+    draw_side_panel(&view);
+    // The banner goes between the field and the units (FR-21).
     cards::draw(game, &BOTS.map(|(name, _)| name), &view);
     draw_texts(game, seed, &view);
     draw_units(&playing, sprites, &view);
@@ -495,21 +531,26 @@ fn centered_text(text: &str, x: f32, y: f32, size: f32) {
 
 /// Draws the field background with its obstacles (FR-12).
 fn draw_field(game: &Match, sprites: &Sprites, view: &View) {
-    view.tiles(&sprites.floor, 0.0, 0.0, FIELD_WIDTH, FIELD_HEIGHT);
+    view.tiles(
+        &sprites.floor,
+        64.0,
+        (0.0, 0.0),
+        (FIELD_WIDTH, FIELD_HEIGHT),
+    );
     for o in game.obstacles() {
         let texture = if hud::is_hill(o.width, o.height) {
             &sprites.hill
         } else {
             &sprites.rock
         };
-        view.tiles(texture, o.x, o.y, o.width, o.height);
+        view.tiles(texture, 32.0, (o.x, o.y), (o.width, o.height));
         let (x, y) = view.point(o.x, o.y);
         draw_rectangle_lines(x, y, view.len(o.width), view.len(o.height), 2.0, DARK);
     }
 }
 
-/// Draws the view circle of every living robot, then black bars over the
-/// window outside the field, so that no circle shows there (FR-37).
+/// Draws the view circle of every living robot (FR-37); `draw_side_panel`
+/// then hides what shows outside the field.
 fn draw_view_circles(game: &Match, view: &View) {
     let radius = view.len(VIEW_RADIUS);
     for robot in game.robots().iter().filter(|robot| robot.is_alive()) {
@@ -519,11 +560,21 @@ fn draw_view_circles(game: &Match, view: &View) {
         draw_poly(x, y, 96, radius, 0.0, Color { a: 0.08, ..color });
         draw_poly_lines(x, y, 96, radius, 0.0, 2.0, Color { a: 0.5, ..color });
     }
+}
+
+/// Draws the side panel's background with the cyan line along its right
+/// edge (FR-48) and black bars over the rest of the window outside the
+/// field, so that no view circle shows there (FR-37).
+fn draw_side_panel(view: &View) {
     let (width, height) = (screen_width(), screen_height());
-    draw_rectangle(0.0, 0.0, view.left, height, BLACK);
-    draw_rectangle(width - view.left, 0.0, view.left, height, BLACK);
+    let (panel, _) = view.point(-hud::PANEL_WIDTH, 0.0);
+    let (right, bottom) = view.point(FIELD_WIDTH, FIELD_HEIGHT);
+    draw_rectangle(0.0, 0.0, panel, height, BLACK);
+    draw_rectangle(right, 0.0, width - right, height, BLACK);
     draw_rectangle(0.0, 0.0, width, view.top, BLACK);
-    draw_rectangle(0.0, height - view.top, width, view.top, BLACK);
+    draw_rectangle(0.0, bottom, width, height - bottom, BLACK);
+    draw_rectangle(panel, view.top, view.left - panel, bottom - view.top, DARK);
+    draw_rectangle(view.left - 2.0, view.top, 2.0, bottom - view.top, CYAN);
 }
 
 /// Draws the units and effects of `playing` in the layer order of FR-21:
@@ -543,25 +594,24 @@ fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
         }
     }
     for bullet in game.bullets() {
-        // FR-15: the sprites are drawn at their own size in field units.
         let texture = match bullet.kind {
             BulletKind::Cannon => &sprites.shell,
             BulletKind::MachineGun => &sprites.round,
         };
-        let side = f64::from(texture.width());
+        let side = effect_side(bullet.kind, 8.0); // FR-15
         view.sprite(texture, bullet.x, bullet.y, side, (None, 0.0));
     }
     for (at, impact) in &playing.impacts {
         if let Some(picture) = hud::impact_picture(frames, *at) {
             let side = effect_side(impact.kind, 32.0);
-            let part = (Some(row_picture(&sprites.impact, picture)), 0.0);
+            let part = (Some(picture), 0.0);
             view.sprite(&sprites.impact, impact.x, impact.y, side, part);
         }
     }
 }
 
 /// Field side of an effect of weapon `kind`: `cannon` for the cannon and
-/// half of it for the machine gun (FR-39, FR-40).
+/// half of it for the machine gun (FR-15, FR-39, FR-40).
 fn effect_side(kind: BulletKind, cannon: f64) -> f64 {
     match kind {
         BulletKind::Cannon => cannon,
@@ -578,12 +628,12 @@ fn row_picture(texture: &Texture2D, index: usize) -> Rect {
 
 /// Draws a boost flame behind each living robot that moved with boost in
 /// the last simulated frame; none once the match has ended (FR-41, FR-42).
-fn draw_flames(game: &Match, texture: &Texture2D, view: &View) {
+fn draw_flames(game: &Match, texture: &Picture, view: &View) {
     if game.result().is_some() {
         return;
     }
     let boosted = &game.events().boosted;
-    let source = row_picture(texture, (game.frames() % 2) as usize);
+    let source = (game.frames() % 2) as usize;
     let moving = |robot: &&Robot| robot.is_alive() && boosted.contains(&robot.id);
     for robot in game.robots().iter().filter(moving) {
         let (x, y) = hud::flame_center(robot.x, robot.y, robot.angle);
@@ -593,7 +643,7 @@ fn draw_flames(game: &Match, texture: &Texture2D, view: &View) {
 
 /// Draws the muzzle flash of every remembered shot that is still shown, at
 /// the end of the barrel of its living robot (FR-39, FR-42).
-fn draw_flashes(playing: &Playing, texture: &Texture2D, view: &View) {
+fn draw_flashes(playing: &Playing, texture: &Picture, view: &View) {
     let frames = playing.ticks();
     let robots = playing.game.robots();
     for (at, shot) in &playing.shots {
@@ -652,9 +702,9 @@ fn bar_top(y: f32, radius: f32, field_top: f32) -> f32 {
 
 /// Draws the explosion of the destroyed `robot` while it has a `radius`
 /// (FR-16).
-fn draw_explosion(robot: &Robot, radius: Option<f64>, texture: &Texture2D, view: &View) {
+fn draw_explosion(robot: &Robot, radius: Option<f64>, texture: &Picture, view: &View) {
     if let Some(radius) = radius {
-        let source = row_picture(texture, hud::explosion_picture(radius));
+        let source = hud::explosion_picture(radius);
         view.sprite(texture, robot.x, robot.y, radius * 2.0, (Some(source), 0.0));
     }
 }
@@ -675,17 +725,20 @@ fn shadowed_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
     });
 }
 
-/// Draws the seed and the clock in the field's top-left corner and the
-/// banner in the middle of the window (FR-17, FR-19).
+/// Draws the clock in the side panel's top-left corner, the seed in its
+/// bottom-left corner and the banner in the middle of the field (FR-17,
+/// FR-19).
 fn draw_texts(game: &Match, seed: u64, view: &View) {
-    let top = format!("seed {seed}  {}", hud::time_left(game.frames()));
-    let (x, y) = view.point(8.0, TEXT_SIZE);
-    shadowed_text(&top, x, y, view.len(TEXT_SIZE), WHITE);
+    let (x, y) = view.point(8.0 - hud::PANEL_WIDTH, TEXT_SIZE);
+    let clock = hud::time_left(game.frames());
+    shadowed_text(&clock, x, y, view.len(TEXT_SIZE), WHITE);
+    let (x, y) = view.point(8.0 - hud::PANEL_WIDTH, FIELD_HEIGHT - 12.0);
+    shadowed_text(&format!("seed {seed}"), x, y, view.len(SEED_SIZE), WHITE);
     let player_alive = game.robots().first().is_some_and(Robot::is_alive);
     if let Some(banner) = hud::banner(game.result(), player_alive) {
         let size = text_size(banner, f32::from(BANNER_SIZE));
-        let x = (screen_width() - size.width) / 2.0;
-        let y = (screen_height() + size.height) / 2.0;
+        let (x, y) = view.point(FIELD_WIDTH / 2.0, FIELD_HEIGHT / 2.0);
+        let (x, y) = (x - size.width / 2.0, y + size.height / 2.0);
         shadowed_text(banner, x, y, f32::from(BANNER_SIZE), WHITE);
     }
 }

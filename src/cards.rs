@@ -16,7 +16,8 @@ const BAR_WIDTH: f64 = 165.0;
 /// in field units, relative to the card's top-left corner.
 struct Card<'a> {
     view: &'a View,
-    /// Field position of the top-left corner.
+    /// Field position of the top-left corner; x is negative, because the
+    /// cards are in the side panel left of the field (FR-30).
     x: f64,
     y: f64,
     /// Factor on every opacity: 0.4 for a destroyed robot (FR-36).
@@ -70,15 +71,15 @@ impl Card<'_> {
     }
 }
 
-/// Draws the status card of every robot of `game` in a column in ID order
-/// (FR-30 to FR-36). `names[n]` is the file name of robot n + 1 and `view`
+/// Draws the status card of every robot of `game` in a column in the side panel
+/// in ID order (FR-30 to FR-36). `names[n]` is the file name of robot n + 1 and `view`
 /// places the field in the window.
 pub fn draw(game: &Match, names: &[&str], view: &View) {
     for ((robot, name), slot) in game.robots().iter().zip(names).zip(0u32..) {
         let alive = robot.is_alive();
         let card = Card {
             view,
-            x: 8.0,
+            x: 8.0 - hud::PANEL_WIDTH,
             y: 54.0 + 168.0 * f64::from(slot),
             alpha: if alive { 1.0 } else { 0.4 },
         };
