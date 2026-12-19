@@ -213,7 +213,7 @@ pub fn add_walked(walked: &mut [f64], before: &[(f64, f64)], after: &[(f64, f64)
 /// and 28 for the machine gun: the end of the barrel.
 pub fn flash_center(x: f64, y: f64, turret: f64, kind: BulletKind) -> (f64, f64) {
     let distance = match kind {
-        BulletKind::Cannon => 34.0,
+        BulletKind::Cannon | BulletKind::Missile => 34.0,
         BulletKind::MachineGun => 28.0,
     };
     (x + turret.cos() * distance, y + turret.sin() * distance)
@@ -254,7 +254,7 @@ pub fn bullet_angle(vx: f64, vy: f64) -> f64 {
 /// cannon and (12, 24) for the machine gun.
 pub fn effect_size(kind: BulletKind) -> (f64, f64) {
     match kind {
-        BulletKind::Cannon => (24.0, 48.0),
+        BulletKind::Cannon | BulletKind::Missile => (24.0, 48.0),
         BulletKind::MachineGun => (12.0, 24.0),
     }
 }

@@ -1036,3 +1036,214 @@ fn ac_73_enemy_turret_in_input() {
         &["robot 1: frame 6: 90.00"],
     );
 }
+
+// --- Shield ---
+
+/// One stdout line starting with `prefix`, the whole stderr and exit code 0.
+fn check_line_and_stderr(layout: &str, luas: &[&str], prefix: &str, line: &str, stderr: &str) {
+    let (stdout, err, code) = sim(layout, luas);
+    assert_eq!((err, code), (format!("{stderr}\n"), 0), "stdout: {stdout}");
+    let found: Vec<&str> = stdout.lines().filter(|l| l.starts_with(prefix)).collect();
+    assert_eq!(found, [line], "stdout: {stdout}");
+}
+
+#[test]
+fn ac_75_shield_stops_a_shell_on_the_front() {
+    let luas = ["cannon-once.lua", "shield-always.lua"];
+    check_line("face-off.layout", &luas, "result: ", "result: draw 1 2");
+    check_line(
+        "face-off.layout",
+        &luas,
+        "robot 2",
+        "robot 2: hp=100 x=500.00 y=300.00 angle=3.14",
+    );
+}
+
+#[test]
+fn ac_76_shield_does_not_stop_a_shell_from_behind() {
+    check_line(
+        "duel.layout",
+        &["cannon-once.lua", "shield-always.lua"],
+        "robot 2",
+        "robot 2: hp=80 x=500.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_77_robot_with_its_shield_up_does_not_attack() {
+    check_line_and_stderr(
+        "bump-robot.layout",
+        &["shield-attack.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=100 x=200.00 y=300.00 angle=0.00",
+        "robot 1: frame 5: 5 0 40 0 4 0 0",
+    );
+}
+
+#[test]
+fn ac_78_robot_with_its_shield_up_does_not_boost() {
+    check_stderr(
+        "duel.layout",
+        &["shield-boost-probe.lua", "idle.lua"],
+        &["robot 1: frame 20: 200.00 100.0"],
+    );
+}
+
+#[test]
+fn ac_79_input_shows_the_shields_of_the_previous_frame() {
+    check_stderr(
+        "duel.layout",
+        &["shield-probe.lua", "shield-always.lua"],
+        &["robot 1: frame 2: false false true true"],
+    );
+}
+
+// --- Missile ---
+
+#[test]
+fn ac_81_missile_deals_25_damage() {
+    let luas = ["missile-once.lua", "idle.lua"];
+    check_line("duel.layout", &luas, "result: ", "result: win 1");
+    check_line(
+        "duel.layout",
+        &luas,
+        "robot 2",
+        "robot 2: hp=75 x=500.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_82_four_missiles_60_frames_apart_destroy_a_robot() {
+    check_report(
+        "duel.layout",
+        &["missile-always.lua", "idle.lua"],
+        "seed: 0\n\
+frames: 212\n\
+result: win 1\n\
+robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
+robot 2: destroyed at frame 211\n",
+    );
+}
+
+#[test]
+fn ac_83_input_has_the_missile_weapon_and_bullet() {
+    check_stderr(
+        "duel.layout",
+        &["missile-probe.lua", "idle.lua"],
+        &["robot 1: frame 1: 3 59 1 112.00 300.00 240.00 0.00 missile 1"],
+    );
+}
+
+#[test]
+fn ac_84_missile_turns_to_a_robot_off_its_line() {
+    check_line(
+        "homing.layout",
+        &["missile-once.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=75 x=300.00 y=500.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_84_shell_on_the_same_line_misses() {
+    check_line(
+        "homing.layout",
+        &["cannon-once.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=100 x=300.00 y=500.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_85_shield_stops_a_missile_on_the_front() {
+    check_line(
+        "face-off.layout",
+        &["missile-once.lua", "shield-always.lua"],
+        "robot 2",
+        "robot 2: hp=100 x=500.00 y=300.00 angle=3.14",
+    );
+}
+
+#[test]
+fn ac_86_missile_is_removed_after_its_200th_frame() {
+    check_line_and_stderr(
+        "orbit.layout",
+        &["missile-life-probe.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=100 x=400.00 y=400.00 angle=0.00",
+        "robot 1: frame 200: 1 0",
+    );
+}
+
+// --- Melee ---
+
+#[test]
+fn ac_88_strike_deals_30_damage() {
+    check_line(
+        "melee.layout",
+        &["melee-once.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=70 x=170.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_89_strikes_40_frames_apart_destroy_a_robot() {
+    check_report(
+        "melee.layout",
+        &["melee-always.lua", "idle.lua"],
+        "seed: 0\n\
+frames: 121\n\
+result: win 1\n\
+robot 1: hp=100 x=100.00 y=300.00 angle=0.00\n\
+robot 2: destroyed at frame 120\n",
+    );
+}
+
+#[test]
+fn ac_90_strike_misses_a_robot_out_of_reach() {
+    check_report(
+        "duel.layout",
+        &["melee-always.lua", "idle.lua"],
+        IDLE_REPORT,
+    );
+}
+
+#[test]
+fn ac_90_strike_misses_a_robot_behind() {
+    check_line(
+        "melee.layout",
+        &["idle.lua", "melee-always.lua"],
+        "robot 1",
+        "robot 1: hp=100 x=100.00 y=300.00 angle=0.00",
+    );
+}
+
+#[test]
+fn ac_91_input_has_the_wait_of_the_strike() {
+    check_stderr(
+        "duel.layout",
+        &["melee-probe.lua", "idle.lua"],
+        &["robot 1: frame 1: 0 39"],
+    );
+}
+
+#[test]
+fn ac_92_shield_does_not_stop_a_strike() {
+    check_line(
+        "melee-face.layout",
+        &["melee-once.lua", "shield-always.lua"],
+        "robot 2",
+        "robot 2: hp=70 x=170.00 y=300.00 angle=3.14",
+    );
+}
+
+#[test]
+fn ac_93_values_other_than_true_do_not_count() {
+    check_line(
+        "melee.layout",
+        &["truthy-keys.lua", "idle.lua"],
+        "robot 2",
+        "robot 2: hp=100 x=170.00 y=300.00 angle=0.00",
+    );
+}

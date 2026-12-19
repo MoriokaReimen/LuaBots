@@ -42,6 +42,13 @@ pub struct Command {
     pub cannon: bool,
     /// Fire the machine gun.
     pub machine_gun: bool,
+    /// Fire a missile (FR-57).
+    pub missile: bool,
+    /// Strike (FR-62).
+    pub melee: bool,
+    /// Hold the shield up (FR-53). When it is `true`, `cannon`,
+    /// `machine_gun`, `missile`, `melee` and `boost` are `false` (FR-54, FR-55).
+    pub shield: bool,
     /// Use boost.
     pub boost: bool,
     /// Forward speed, 0 to 100.
@@ -243,10 +250,16 @@ fn read_command(value: &Value) -> Command {
         Ok(Value::Number(n)) => Some(n),
         _ => None,
     };
+    let shield = flag("shield");
+    // A raised shield switches the weapons, the strike and boost off (FR-54, FR-55).
+    let free = |key| !shield && flag(key);
     Command {
-        cannon: flag("cannon"),
-        machine_gun: flag("machine_gun"),
-        boost: flag("boost"),
+        cannon: free("cannon"),
+        machine_gun: free("machine_gun"),
+        missile: free("missile"),
+        melee: free("melee"),
+        shield,
+        boost: free("boost"),
         throttle: clamp_number(number("throttle"), 0.0, 100.0),
         turn: clamp_number(number("turn"), -100.0, 100.0),
         aim: aim_target(number("aim")),
@@ -313,8 +326,8 @@ fn sequence(lua: &Lua, items: impl Iterator<Item = mlua::Result<Value>>) -> mlua
 }
 
 /// The keys every robot shows: `id`, `x`, `y`, `vx`, `vy`, `angle`,
-/// `turret`, `hp`.
-fn robot_fields(robot: &Robot) -> [(&'static str, Value); 8] {
+/// `turret`, `hp`, `shield`.
+fn robot_fields(robot: &Robot) -> [(&'static str, Value); 9] {
     [
         ("id", Value::Integer(robot.id.into())),
         ("x", Value::Number(robot.x)),
@@ -324,15 +337,19 @@ fn robot_fields(robot: &Robot) -> [(&'static str, Value); 8] {
         ("angle", Value::Number(robot.angle)),
         ("turret", Value::Number(turret_degrees(robot.turret))),
         ("hp", Value::Integer(robot.hp.into())),
+        ("shield", Value::Boolean(robot.shield)),
     ]
 }
 
 /// `input.self`: the robot's own keys plus its boost reserve and weapons.
 fn own_table(lua: &Lua, me: &Robot, frame: u32) -> mlua::Result<Value> {
+    let wait = Value::Integer(me.melee_wait(frame).into());
     let extra = [
         ("boost_left", Value::Number(me.boost_left)),
         ("cannon", weapon_table(lua, &me.cannon, frame)?),
         ("machine_gun", weapon_table(lua, &me.machine_gun, frame)?),
+        ("missile", weapon_table(lua, &me.missile, frame)?),
+        ("melee", record(lua, [("wait", wait)])?),
     ];
     record(lua, robot_fields(me).into_iter().chain(extra))
 }
