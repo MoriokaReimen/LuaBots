@@ -684,7 +684,7 @@ fn draw_units(playing: &Playing, sprites: &Sprites, view: &View) {
     draw_impacts(playing, sprites, view);
 }
 
-/// Draws every bullet, rotated to its flight direction (FR-15).
+/// Draws every bullet, rotated to its flight direction (FR-15, FR-68).
 fn draw_bullets(game: &Match, sprites: &Sprites, view: &View) {
     for bullet in game.bullets() {
         let texture = match bullet.kind {
@@ -694,7 +694,9 @@ fn draw_bullets(game: &Match, sprites: &Sprites, view: &View) {
         };
         let side = hud::effect_size(bullet.kind).0;
         let angle = hud::bullet_angle(bullet.vx, bullet.vy) as f32;
-        view.sprite(texture, bullet.x, bullet.y, side, (None, angle));
+        let velocity = (bullet.vx, bullet.vy);
+        let (x, y) = hud::bullet_center(bullet.x, bullet.y, velocity, bullet.kind, bullet.age);
+        view.sprite(texture, x, y, side, (None, angle));
     }
 }
 
@@ -750,7 +752,7 @@ fn draw_flames(game: &Match, texture: &Picture, view: &View) {
 }
 
 /// Draws the muzzle flash of every remembered shot that is still shown, at
-/// the end of the barrel of its living robot (FR-39, FR-42).
+/// the end of the gun of its living robot (FR-39, FR-42).
 fn draw_flashes(playing: &Playing, texture: &Picture, view: &View) {
     let frames = playing.ticks();
     let robots = playing.game.robots();

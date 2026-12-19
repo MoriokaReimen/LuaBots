@@ -246,15 +246,17 @@ pub fn add_walked(walked: &mut [f64], before: &[(f64, f64)], after: &[(f64, f64)
 /// The center of a muzzle flash (FR-39).
 ///
 /// (`x`, `y`) is the center of the robot that fired, `turret` its turret
-/// angle in radians and `kind` the weapon. Returns the point on the line from
-/// the robot's center along the turret's angle, at distance 34 for the cannon
-/// and 28 for the machine gun: the end of the barrel.
+/// angle in radians and `kind` the weapon. Returns the end of the gun that
+/// fired: for the cannon and the missile the point 34 ahead of the robot's
+/// center along the turret's angle, for the machine gun the point 24 ahead
+/// and 15 to the right (the turret's angle plus π/2), on the right arm.
 pub fn flash_center(x: f64, y: f64, turret: f64, kind: BulletKind) -> (f64, f64) {
-    let distance = match kind {
-        BulletKind::Cannon | BulletKind::Missile => 34.0,
-        BulletKind::MachineGun => 28.0,
+    let (ahead, right) = match kind {
+        BulletKind::Cannon | BulletKind::Missile => (34.0, 0.0),
+        BulletKind::MachineGun => (24.0, 15.0),
     };
-    (x + turret.cos() * distance, y + turret.sin() * distance)
+    let (sin, cos) = turret.sin_cos();
+    (x + cos * ahead - sin * right, y + sin * ahead + cos * right)
 }
 
 /// Whether the muzzle flash of a shot is shown (FR-39).
@@ -283,6 +285,28 @@ pub fn impact_picture(frames: u32, stopped_at: u32) -> Option<usize> {
 /// in radians, `atan2(vy, vx)`.
 pub fn bullet_angle(vx: f64, vy: f64) -> f64 {
     vy.atan2(vx)
+}
+
+/// The point a bullet is drawn at (FR-68).
+///
+/// (`x`, `y`) is the position of the bullet, (`vx`, `vy`) its velocity,
+/// `kind` its weapon and `age` the number of frames it has flown. Returns the
+/// center of its picture: for the machine gun the position moved by
+/// `15 × (1 − age / 10)` to the right of the flight direction, from `age` 10
+/// on and for the other weapons the position itself.
+pub fn bullet_center(
+    x: f64,
+    y: f64,
+    (vx, vy): (f64, f64),
+    kind: BulletKind,
+    age: u32,
+) -> (f64, f64) {
+    let right = match kind {
+        BulletKind::Cannon | BulletKind::Missile => 0.0,
+        BulletKind::MachineGun => 15.0 * (1.0 - f64::from(age.min(10)) / 10.0),
+    };
+    let (sin, cos) = bullet_angle(vx, vy).sin_cos();
+    (x - sin * right, y + cos * right)
 }
 
 /// The sides of the squares a weapon's bullet and impact are drawn as
@@ -422,7 +446,11 @@ mod tests {
         );
         close(
             flash_center(100.0, 300.0, 0.0, BulletKind::MachineGun),
-            (128.0, 300.0),
+            (124.0, 315.0),
+        );
+        close(
+            flash_center(100.0, 300.0, PI / 2.0, BulletKind::MachineGun),
+            (85.0, 324.0),
         );
     }
 
@@ -434,7 +462,7 @@ mod tests {
         );
         close(
             flash_center(100.0, 300.0, 1.5 * PI, BulletKind::MachineGun),
-            (100.0, 272.0),
+            (115.0, 276.0),
         );
     }
 
@@ -495,6 +523,53 @@ mod tests {
         close(
             flash_center(100.0, 300.0, 0.0, BulletKind::Missile),
             (134.0, 300.0),
+        );
+    }
+
+    #[test]
+    fn fr_68_machine_gun_bullet_centers_of_ac_59() {
+        let center = |age| bullet_center(500.0, 300.0, (600.0, 0.0), BulletKind::MachineGun, age);
+        close(center(1), (500.0, 313.5));
+        close(center(5), (500.0, 307.5));
+        close(center(10), (500.0, 300.0));
+        close(center(25), (500.0, 300.0));
+        let down = (0.0, 600.0);
+        close(
+            bullet_center(500.0, 300.0, down, BulletKind::MachineGun, 1),
+            (486.5, 300.0),
+        );
+    }
+
+    #[test]
+    fn fr_68_shell_and_missile_centers_of_ac_59() {
+        for kind in [BulletKind::Cannon, BulletKind::Missile] {
+            close(
+                bullet_center(500.0, 300.0, (600.0, 0.0), kind, 1),
+                (500.0, 300.0),
+            );
+        }
+    }
+
+    #[test]
+    fn fr_68_bullet_center_of_a_diagonal_flight() {
+        // Flight direction (0.6, 0.8), so right of it is (-0.8, 0.6).
+        let center = |age| bullet_center(500.0, 300.0, (360.0, 480.0), BulletKind::MachineGun, age);
+        close(center(0), (488.0, 309.0));
+        close(center(5), (494.0, 304.5));
+        close(center(9), (498.8, 300.9));
+        close(center(10), (500.0, 300.0));
+    }
+
+    #[test]
+    fn fr_68_bullet_center_before_the_first_frame_of_flight() {
+        let right = (600.0, 0.0);
+        close(
+            bullet_center(500.0, 300.0, right, BulletKind::MachineGun, 0),
+            (500.0, 315.0),
+        );
+        close(
+            bullet_center(500.0, 300.0, right, BulletKind::Cannon, 0),
+            (500.0, 300.0),
         );
     }
 
