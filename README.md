@@ -58,4 +58,5 @@ function update(input)
 end
 ```
 
+`Docs` in the code editor shows a guide to writing a bot (`bots/guide.lua`) next to your code.
 `input` and every game rule are described in `specs/battle/requirement.md`; `bots/hunter.lua` is a working example.

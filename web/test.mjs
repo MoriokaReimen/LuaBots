@@ -229,7 +229,7 @@ class Page {
   copy() { return this.key('KeyC', 'c', 67, CTRL, ['copy']); }
   cut() { return this.key('KeyX', 'x', 88, CTRL, ['cut']); }
 
-  /** Clicks button `n` of the Code editor: 0 Build, 1 Save, 2 Load, 3 Play. */
+  /** Clicks button `n` of the Code editor: 0 Build, 1 Save, 2 Load, 3 Play, 4 Docs. */
   async button(n) {
     const size = 42 * Math.min(WIDTH / 2440, HEIGHT / 1440);
     const at = { x: size * (4 + 7 * n), y: size * 1.5 };
