@@ -722,14 +722,20 @@ mod tests {
 
     #[test]
     fn game_window_fr_54_sniper_at_the_edge_does_not_drive_toward_the_enemy() {
-        let here = (50.0, 300.0, PI / 2.0);
-        let mut game = duel_at(SNIPER, here, IDLE, (90.0, 520.0, 0.0));
-        let start = distance(&game);
-        for frame in 0..60 {
-            assert_eq!(game.step(), Vec::<String>::new());
+        for (here, there) in [
+            ((50.0, 300.0, PI / 2.0), (90.0, 520.0, 0.0)),
+            ((40.0, 720.0, 0.0), (240.0, 720.0, 0.0)),
+            ((30.0, 30.0, 1.6), (107.0, 215.0, 0.0)),
+        ] {
+            let mut game = duel_at(SNIPER, here, IDLE, there);
+            let start = distance(&game);
+            let mut nearest = start;
+            for _ in 0..60 {
+                assert_eq!(game.step(), Vec::<String>::new());
+                nearest = nearest.min(distance(&game));
+            }
             // The tolerance is for the way it covers while it turns.
-            let now = distance(&game);
-            assert!(now > start - 10.0, "frame {frame}: {now}, start {start}");
+            assert!(nearest > start - 10.0, "{here:?}: {nearest}, start {start}");
         }
     }
 

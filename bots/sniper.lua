@@ -56,14 +56,16 @@ function update(input)
   local out = { aim = aim, cannon = sure and math.abs((me.turret - aim + 180) % 360 - 180) < 18 }
   -- Robots cannot drive backward: point the hull away from the enemy early, and drive off when it is near
   local away = math.atan(me.y - target.y, me.x - target.x)
+  local straight = away
   -- Near the edge of the field, away from the enemy is a dead end: turn along the edge, to the side that leads away from the enemy
   local ahead_x, ahead_y = me.x + math.cos(away) * 120, me.y + math.sin(away) * 120
   if ahead_x < 24 or ahead_x > input.field.width - 24 then away = me.y >= target.y and math.pi / 2 or -math.pi / 2 end
   if ahead_y < 24 or ahead_y > input.field.height - 24 then away = me.x >= target.x and 0 or math.pi end
   out.turn = turn_toward(me, away)
   if dist < 250 then
-    out.throttle = math.cos(away - me.angle) > 0 and 100 or 0
-    out.boost = true
+    -- Not while the hull still turns past the enemy; -0.01: along the edge can be exactly 90 degrees off `straight`
+    local clear = math.cos(away - me.angle) > 0 and math.cos(straight - me.angle) > -0.01
+    out.throttle, out.boost = clear and 100 or 0, clear
   end
   return seek_pack(input, out)
 end
