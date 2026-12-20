@@ -445,7 +445,8 @@ fn welcome(picture: &Picture) -> Option<Screen> {
 /// editor FR-3, FR-5).
 struct Code {
     area: EditArea,
-    /// The file `Save` writes to: the one `Load` read last (FR-7, FR-8).
+    /// The file `Save` writes to: the one `Load` read last (FR-7, FR-8). In a
+    /// browser only its name, which `Save` suggests (Web version FR-5).
     file: PathBuf,
     status: String,
     /// The guide and whether it is shown (Code editor FR-22, FR-28).
@@ -475,12 +476,14 @@ impl Code {
         if escape_ends() {
             return None;
         }
+        #[cfg(target_arch = "wasm32")]
+        self.answer();
         match clicked {
             Some(0) => {
                 self.status = build_status(editor::build(self.area.buffer.text(), seed).map(drop))
             }
-            Some(1) => self.status = editor::save(&self.file, self.area.buffer.text()),
-            Some(2) => self.load(),
+            Some(1) => self.save(),
+            Some(2) => self.load(pick_file()),
             Some(3) => return Some(self.play(seed)),
             Some(4) => self.show_guide = !self.show_guide,
             _ => {}
@@ -503,11 +506,40 @@ impl Code {
         draw_rectangle(right.x - 1.0, place.y, 2.0, place.h, CYAN);
     }
 
-    /// `Load` (Code editor FR-8, FR-20, FR-21): reads the file chosen in the
-    /// dialog; nothing changes on cancel, and the code and the file stay when
-    /// the chosen file cannot be read.
-    fn load(&mut self) {
-        let Some(path) = pick_file() else {
+    /// `Save` (Code editor FR-7).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save(&mut self) {
+        self.status = editor::save(&self.file, self.area.buffer.text());
+    }
+
+    /// `Save` (Web version FR-5): only opens the dialog, see [`Code::answer`].
+    #[cfg(target_arch = "wasm32")]
+    fn save(&mut self) {
+        luabots_web::save(&self.file, self.area.buffer.text());
+    }
+
+    /// Ends the `Save` or `Load` whose dialog the player has answered since
+    /// the last frame (Web version FR-5, FR-6 and FR-13).
+    #[cfg(target_arch = "wasm32")]
+    fn answer(&mut self) {
+        match luabots_web::answer() {
+            Some((path, luabots_web::Answer::Saved(result))) => {
+                let written = result.is_ok();
+                self.status = editor::saved(&path, result);
+                if written {
+                    self.file = path;
+                }
+            }
+            Some((path, luabots_web::Answer::Opened)) => self.load(Some(path)),
+            None => {}
+        }
+    }
+
+    /// `Load` (Code editor FR-8, FR-20, FR-21): reads the file `path` chosen
+    /// in the dialog; nothing changes on cancel (`None`), and the code and the
+    /// file stay when the chosen file cannot be read.
+    fn load(&mut self, path: Option<PathBuf>) {
+        let Some(path) = path else {
             return;
         };
         self.status = match editor::load(&path) {
@@ -550,10 +582,12 @@ fn pick_file() -> Option<PathBuf> {
     dialog.pick_file()
 }
 
-/// The only file of the browser storage, without a dialog (Web version FR-6).
+/// Opens the dialog of `Load` (Web version FR-6); always `None`, because the
+/// chosen file comes in a later frame, see [`Code::answer`].
 #[cfg(target_arch = "wasm32")]
 fn pick_file() -> Option<PathBuf> {
-    Some(PathBuf::from(editor::FILE_NAME))
+    luabots_web::open();
+    None
 }
 
 /// The status line of a build `result` (Code editor FR-6).

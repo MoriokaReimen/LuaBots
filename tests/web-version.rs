@@ -1,11 +1,11 @@
 //! Integration tests for `specs/web-version/requirement.md`: AC-1 and AC-10,
 //! as checks of the text of `web/index.html` and of the workflow.
 //!
-//! The ACs marked "browser" (AC-2 to AC-8) are not run by `cargo test`,
-//! which must pass without a WASI SDK and without a browser: `web/test.mjs`
-//! checks them on the site that `web/build.sh` wrote. AC-9 is a unit test in
-//! `src/main.rs`, AC-11 is the tests of the other features, and AC-12 is
-//! manual.
+//! The ACs marked "browser" (AC-2 to AC-8, AC-13 to AC-17, AC-20) are not run by
+//! `cargo test`, which must pass without a WASI SDK and without a browser:
+//! `web/test.mjs` checks them on the site that `web/build.sh` wrote. AC-9 is
+//! a unit test in `src/main.rs`, AC-18 is unit tests in `src/editor.rs`,
+//! AC-11 is the tests of the other features, and AC-12 and AC-19 are manual.
 
 use std::fs;
 

@@ -32,7 +32,8 @@ python3 -m http.server --directory target/web
 node web/test.mjs # tests the page in headless Chromium; needs Node 22
 ```
 
-In the browser, `Save` and `Load` use the storage of the browser instead of a file.
+In the browser, `Save` and `Load` open the file dialog of the browser; a browser without one for `Save` (Firefox, Safari) downloads the file instead.
+The browser also keeps the code that was saved last and shows it when the page opens again.
 
 Every push to `master` builds, tests and publishes the page on GitHub Pages (`.github/workflows/pages.yml`).
 This needs one setting in the repository on GitHub: Settings > Pages > Source: GitHub Actions.
