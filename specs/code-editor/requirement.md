@@ -10,7 +10,7 @@ generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T12:00:00Z" }
 
 ## Summary
 The Code editor is the screen of the [Game window](../game-window/requirement.md) in which the player writes the Lua code of their robot.
-Its buttons test the code, save it to a file, load it back and start a match with it.
+Its buttons test the code, save it to a file, load it back, start a match with it and show a guide to writing it.
 
 Abbreviations: FR (functional requirement), AC (acceptance criterion), ID (identifier), UTF-8 (the text encoding of the file).
 "The code" is the text in the edit area. "The start directory" is the directory from which `luabots` was started.
@@ -21,7 +21,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), ID (ident
 ## Functional Requirements
 
 ### Screen
-- FR-1: The Code editor screen shows, from top to bottom: one row with the buttons `Build`, `Save`, `Load` and `Play` in this order, the edit area, and one status line. The edit area fills the window between the button row and the status line.
+- FR-1: The Code editor screen shows, from top to bottom: one row with the buttons `Build`, `Save`, `Load`, `Play` and `Docs` in this order, the edit area, and one status line. The edit area fills the window between the button row and the status line.
 - FR-2: The edit area edits the code as text of several lines. Typing a character inserts it at the cursor, Enter starts a new line and Tab inserts two spaces. Backspace removes the character before the cursor and Delete the character after it. Left and Right move the cursor by one character. Up and Down move it to the same column of the line above or below, or to the end of that line when it is shorter; Up on the first line and Down on the last line do nothing. Home and End move the cursor to the start and the end of its line. A key that is held down repeats.
 - FR-3: The status line is empty when the command starts. After that it shows the message of the button used last.
 - FR-4: When the command starts, the code is the content of `player.lua` in the start directory if it can be read as UTF-8 text. Otherwise the code is the template of Game window FR-29.
@@ -35,6 +35,28 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), ID (ident
 - FR-10: The status messages of `Save` and `Load` name a file without its directory. The messages of `Build` and `Play` name the code `player.lua`, whatever the file is.
 - FR-20: `Load` opens the dialog of the operating system for opening one file. The dialog starts in the start directory and offers the filter `Lua` for files that end with `.lua`. The window does not react while the dialog is open.
 - FR-21: When the player closes the dialog without choosing a file, the code, the file and the status line stay as they are.
+
+### Guide
+"The guide" is an English text that explains how to write the code of a robot. It is the file `bots/guide.lua`, built into the binary.
+
+- FR-22: `Docs` shows the guide when it is not shown, and hides it when it is shown. The guide is hidden when the command starts.
+- FR-23: While the guide is shown, the edit area fills the left half of its place in FR-1 and the guide fills the right half, with a cyan line 2 pixels wide between them. While it is hidden, the edit area has the whole place.
+- FR-24: The guide is drawn like the code: in the same text size, font and background, and in the colours of FR-16. It has no cursor.
+- FR-25: The guide cannot be changed. Keys and mouse presses act on the code as they do without the guide; a mouse press on the guide does nothing.
+- FR-26: While the guide is shown, the mouse wheel scrolls the half that the pointer is on, the guide in the same way as FR-14 scrolls the code. Overrides FR-14 for this case.
+- FR-27: `Docs` changes neither the code nor the status line. Overrides FR-3 for this button.
+- FR-28: The guide stays shown or hidden, at the same scroll position, while a match runs.
+- FR-29: The guide is Lua code that `Build` accepts: the explanations are comments and the examples in it are a working robot. The formatter of FR-18 leaves it as it is.
+- FR-30: The guide consists of printable ASCII characters and line breaks, and no line is longer than 60 characters, so every line fits in the right half at every window size.
+- FR-31: The guide explains, with the values of [Battle](../battle/requirement.md):
+  - how `update` is called (Battle FR-19) and that global variables keep their values (Battle FR-34)
+  - the field, its axes, and the units of `angle`, `turret` and `aim` (Battle FR-10, FR-40, FR-51)
+  - every key of the table that `update` returns, with its range and default (Battle FR-39, FR-51)
+  - every key of `input` and of the tables in it (Battle FR-40)
+  - the numbers of movement, boost, turret, weapons, shield, missile, strike and health packs (Battle FR-20 to FR-28, FR-50 to FR-76)
+  - the Lua libraries, the functions that are not available, `print`, and the limits (Battle FR-33 to FR-38, FR-48)
+  - how a match ends (Battle FR-41 to FR-43)
+  - the buttons of this screen
 
 ### Selection, clipboard and undo
 - FR-11: Shift together with an arrow key, Home or End moves the cursor and selects the code between the place where the selection began and the cursor. Pressing the mouse button in the edit area puts the cursor at the character place nearest to the pointer; dragging with the button held selects from there to the pointer. Ctrl+A selects the whole code and puts the cursor at its end. Moving the cursor without Shift, or a mouse press, ends the selection. The selected code has a different background.
@@ -82,8 +104,16 @@ ACs marked "manual" need a display and a person.
 - AC-19 (FR-19): Formatting `local   x=1` with the cursor at 9 gives `local x = 1` with a line break and the cursor at 7. Formatting `if x then`, line break, `print(x)`, line break, `end` with the cursor at 10 gives the cursor at 12. Formatting `local x = 1` followed by three line breaks with the cursor at 14 gives the cursor at 12. Formatting `  x=1` with the cursor at 0 gives the cursor at 0.
 - AC-20 (FR-2, FR-11, FR-12, FR-13, FR-14, FR-16, FR-17, manual): In the game, see keywords, strings, numbers and comments of the template in their colours. Type `local   t={1,2}` on a new line at the end, wait one second and see it change to `local t = { 1, 2 }`; press Ctrl+Z and see the typed form again. Hold Right and see the cursor run. Select text with Shift+arrows and with the mouse, copy, cut and paste it. Type more lines than fit and see the area follow the cursor; scroll back with the wheel.
 - AC-10 (FR-1, FR-2, FR-3, FR-5, FR-9, manual): In the game, type code, press `Build` and see `build ok`; break the code, press `Play` and see the error in the status line; repair it, press `Save`, quit, start again and see the saved code; press `Play`, press Escape in the match and see the code again.
+- AC-23 (FR-29): Building the guide gives `build ok`. Formatting the guide leaves it as it is.
+- AC-24 (FR-30): Every character of the guide is a line break or from space to `~`, and its longest line has at most 60 characters.
+- AC-25 (FR-31): The guide contains, as whole words, every output key of Battle FR-39 and FR-51, every key of `input` and of the tables in it of Battle FR-40, every function that Battle FR-33 makes unavailable, and the names `Build`, `Save`, `Load`, `Play` and `Docs`.
+- AC-26 (FR-29): Given the guide as robot 1 and `bots/hunter.lua` as robot 2, when `luabots-sim --seed 1 bots/guide.lua bots/hunter.lua` (paths from the repository root), then the exit code is 0 and stderr is empty.
+- AC-27 (FR-22 to FR-28, manual): In the game, press `Docs` and see the guide in the right half and the code in the left half, every line of the guide complete. Scroll each half with the wheel while the pointer is on it. Click on the guide and type: the text goes into the code. Press `Play`, then Escape, and see the guide at the same place. Press `Docs` again and see the code over the whole width.
 
 ## Out of Scope
+- Selecting and copying text of the guide, searching it, and links in it.
+- The guide in other languages than English.
+- Closing the guide with a key; Escape ends the command as before (Game window FR-27).
 - Line numbers, search, and keyboard shortcuts for the buttons.
 - Highlighting of names of the standard library or of the robot's input, and of matching brackets.
 - Settings for the formatter, a button to format, and a way to turn the automatic format off.

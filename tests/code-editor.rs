@@ -1,17 +1,21 @@
 //! Integration tests for `specs/code-editor/requirement.md`: the file ACs
 //! (AC-6 to AC-9 and AC-21), the edit area (AC-11 to AC-13), the syntax highlighting
-//! (AC-14 to AC-16) and the automatic format (AC-17 to AC-19).
+//! (AC-14 to AC-16), the automatic format (AC-17 to AC-19) and the guide
+//! (AC-23 to AC-26).
 //!
 //! The feature adds no command and no argument, so these call the library
 //! functions behind `Save`, `Load`, the start of the editor and the edit
-//! area. AC-1 to AC-5 are unit tests in `src/editor.rs`; AC-10, AC-20 and
-//! AC-22 (the file dialog of `Load`) are manual.
+//! area; only AC-26 runs a binary, `luabots-sim`. AC-1 to AC-5 are unit tests
+//! in `src/editor.rs`; AC-10, AC-20, AC-22 (the file dialog of `Load`) and
+//! AC-27 (the guide on the screen) are manual.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 use luabots::buffer::TextBuffer;
-use luabots::editor::{TEMPLATE, load, loaded, save, start_code};
+use luabots::editor::{GUIDE, TEMPLATE, build, load, loaded, save, start_code};
 use luabots::formatter::{format, format_with_cursor};
 use luabots::highlight::Class::{Comment, Keyword, Number, Other, String as Str};
 use luabots::highlight::{Class, classify};
@@ -388,4 +392,102 @@ fn ac_19_cursor_after_removed_line_breaks_goes_to_the_end() {
 fn ac_19_cursor_at_the_start_stays_at_the_start() {
     let (_, cursor) = format_with_cursor("  x=1", 0);
     assert_eq!(cursor, 0);
+}
+
+#[test]
+fn ac_23_the_guide_builds() {
+    assert_eq!(build(GUIDE, 1).err(), None);
+}
+
+#[test]
+fn ac_23_format_leaves_the_guide_as_it_is() {
+    assert_eq!(format(GUIDE), GUIDE);
+}
+
+#[test]
+fn ac_24_the_guide_is_ascii_in_lines_of_at_most_60_characters() {
+    for (index, line) in GUIDE.split('\n').enumerate() {
+        let number = index + 1;
+        assert!(
+            line.chars().all(|c| (' '..='~').contains(&c)),
+            "line {number} has another character: {line:?}"
+        );
+        assert!(line.len() <= 60, "line {number} is too long: {line:?}");
+    }
+}
+
+#[test]
+fn ac_25_the_guide_names_every_key_function_and_button() {
+    let words: HashSet<&str> = GUIDE
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .collect();
+    let wanted = [
+        // Output keys (Battle FR-39, FR-51).
+        "cannon",
+        "machine_gun",
+        "missile",
+        "melee",
+        "shield",
+        "boost",
+        "throttle",
+        "turn",
+        "aim",
+        // `input` (Battle FR-40).
+        "frame",
+        "field",
+        "view_radius",
+        "self",
+        "enemies",
+        "obstacles",
+        "packs",
+        "bullets",
+        // Tables in `input` (Battle FR-40); keys named above are left out.
+        "width",
+        "height",
+        "id",
+        "x",
+        "y",
+        "vx",
+        "vy",
+        "angle",
+        "turret",
+        "hp",
+        "boost_left",
+        "ammo",
+        "wait",
+        "shield_time",
+        "shield_strength",
+        "shield_wait",
+        "type",
+        "owner",
+        // Functions that are not available (Battle FR-33).
+        "load",
+        "loadfile",
+        "dofile",
+        "collectgarbage",
+        "setmetatable",
+        "getmetatable",
+        "pcall",
+        "xpcall",
+        "require",
+        // Buttons (FR-1).
+        "Build",
+        "Save",
+        "Load",
+        "Play",
+        "Docs",
+    ];
+    let missing: Vec<&str> = wanted.into_iter().filter(|w| !words.contains(w)).collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn ac_26_the_guide_plays_a_match_without_an_error() {
+    let out = Command::new(env!("CARGO_BIN_EXE_luabots-sim"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["--seed", "1", "bots/guide.lua", "bots/hunter.lua"])
+        .output()
+        .expect("luabots-sim starts");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
 }
