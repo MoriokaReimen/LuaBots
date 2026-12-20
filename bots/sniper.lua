@@ -18,14 +18,14 @@ local function turn_toward(me, angle)
   return diff / (math.pi / 20) * 100
 end
 
--- The field direction (radians) in which a shell fired now meets `e`, if `e` keeps its velocity:
+-- The field direction (radians) in which a shell fired now meets `e`, if `e` keeps its velocity, and its flight time t in seconds:
 -- the time t solves |p + v t| = SHELL_SPEED * t. A robot is slower than a shell, so t exists.
 local function lead(me, e)
   local px, py = e.x - me.x, e.y - me.y
   local a = e.vx ^ 2 + e.vy ^ 2 - SHELL_SPEED ^ 2
   local b = 2 * (px * e.vx + py * e.vy)
   local t = (-b - math.sqrt(b * b - 4 * a * (px * px + py * py))) / (2 * a)
-  return math.atan(py + e.vy * t, px + e.vx * t)
+  return math.atan(py + e.vy * t, px + e.vx * t), t
 end
 
 -- Goes for a health pack: while HP is at most 70 and a pack is in view, turns the hull toward the nearest
@@ -49,13 +49,23 @@ function update(input)
   local target, dist = nearest(me, input.enemies)
   if not target then return seek_pack(input, { turn = 50 }) end -- search on the spot
 
-  local aim = math.deg(lead(me, target)) -- degrees, like input.self.turret
-  local out = { aim = aim, cannon = math.abs((me.turret - aim + 180) % 360 - 180) < 3 }
+  local direction, t = lead(me, target)
+  local aim = math.deg(direction) -- degrees, like input.self.turret
+  -- Shells are few, so one is fired only when there is little time to dodge it
+  local sure = t < 0.5 or (target.vx == 0 and target.vy == 0)
+  local out = { aim = aim, cannon = sure and math.abs((me.turret - aim + 180) % 360 - 180) < 18 }
+  -- Robots cannot drive backward: point the hull away from the enemy early, and drive off when it is near
+  local away = math.atan(me.y - target.y, me.x - target.x)
+  local straight = away
+  -- Near the edge of the field, away from the enemy is a dead end: turn along the edge, to the side that leads away from the enemy
+  local ahead_x, ahead_y = me.x + math.cos(away) * 120, me.y + math.sin(away) * 120
+  if ahead_x < 24 or ahead_x > input.field.width - 24 then away = me.y >= target.y and math.pi / 2 or -math.pi / 2 end
+  if ahead_y < 24 or ahead_y > input.field.height - 24 then away = me.x >= target.x and 0 or math.pi end
+  out.turn = turn_toward(me, away)
   if dist < 250 then
-    -- Robots cannot drive backward: turn away, and drive once the hull points away from the enemy
-    local away = math.atan(me.y - target.y, me.x - target.x)
-    out.turn = turn_toward(me, away)
-    out.throttle = math.cos(away - me.angle) > 0 and 100 or 0
+    -- Not while the hull still turns past the enemy; -0.01: along the edge can be exactly 90 degrees off `straight`
+    local clear = math.cos(away - me.angle) > 0 and math.cos(straight - me.angle) > -0.01
+    out.throttle, out.boost = clear and 100 or 0, clear
   end
   return seek_pack(input, out)
 end

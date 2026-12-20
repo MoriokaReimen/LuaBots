@@ -1,5 +1,5 @@
 -- Rushes the nearest enemy in view, with boost while it is farther than 150, and strikes it; fires no cannon and no missile.
--- Shoots at a missile that comes at it with the machine gun.
+-- Fires the machine gun at the enemy on the way, or at a missile that comes at it.
 -- Raises the shield against a shell or missile that comes at its front. Drives in a wide circle to search.
 -- The nearest enemy in view and its distance; nil when no enemy is in view
 local function nearest(me, enemies)
@@ -23,10 +23,11 @@ local function in_front(me, x, y)
   return math.abs(off) <= math.pi / 3
 end
 
--- Whether an enemy is in the reach of a strike: within 80 and in front
+-- Whether an enemy will be in the reach of a strike after this frame's moves: within 80 and in front
 local function in_reach(me, enemies)
   for _, e in ipairs(enemies) do
-    if (e.x - me.x) ^ 2 + (e.y - me.y) ^ 2 <= 80 ^ 2 and in_front(me, e.x, e.y) then return true end
+    local x, y = e.x + (e.vx - me.vx) * 0.05, e.y + (e.vy - me.vy) * 0.05
+    if (x - me.x) ^ 2 + (y - me.y) ^ 2 <= 80 ^ 2 and in_front(me, x, y) then return true end
   end
   return false
 end
@@ -78,6 +79,23 @@ local function stuck(input)
   return input.frame > 0 and input.self.vx == 0 and input.self.vy == 0
 end
 
+-- The field direction (radians) in which a bullet of `speed` per second fired now meets `e`, if `e` keeps its
+-- velocity, and its flight time in seconds: the time t solves |p + v t| = speed * t
+local function lead(me, e, speed)
+  local px, py = e.x - me.x, e.y - me.y
+  local a = e.vx ^ 2 + e.vy ^ 2 - speed ^ 2
+  local b = 2 * (px * e.vx + py * e.vy)
+  local t = (-b - math.sqrt(b * b - 4 * a * (px * px + py * py))) / (2 * a)
+  return math.atan(py + e.vy * t, px + e.vx * t), t
+end
+
+-- Aims ahead of `e` and fires the machine gun when the turret points there and the bullet arrives soon
+local function shoot_gun(me, e, out)
+  local aim, t = lead(me, e, 600)
+  out.aim = math.deg(aim)
+  out.machine_gun = t < 0.6 and math.abs((me.turret - out.aim + 180) % 360 - 180) < 25
+end
+
 -- Goes for a health pack: while HP is at most 70 and a pack is in view, turns the hull toward the nearest
 -- one at full throttle. The turret and the weapons in `out` stay as they are. Returns `out`.
 local function seek_pack(input, out)
@@ -100,7 +118,8 @@ function update(input)
   -- Search: a wide circle; turn hard when blocked
   local out = { throttle = 100, turn = stuck(input) and 100 or 15 }
   if target then
-    out.turn = turn_toward(me, math.atan(target.y - me.y, target.x - me.x))
+    out.turn = turn_toward(me, (lead(me, target, 420))) -- cut the corner of a moving enemy
+    shoot_gun(me, target, out)
     out.boost = dist > 150
     out.melee = in_reach(me, input.enemies)
   end
