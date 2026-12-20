@@ -633,9 +633,9 @@
 -- NO TERMINAL? Let the robot show what it thinks: raise the
 -- shield or stop when a condition is true.
 --
--- COMPARE. All matches have the same arena until you close
--- the game. Start it with --seed and a number to get the
--- same arena again the next time.
+-- COMPARE. Every match has a new random arena. Start the
+-- game with --seed and a number to get the same arena in
+-- every match. A match shows its seed at the bottom left.
 
 -- =========================================================
 -- 16. LUA LIBRARIES AND LIMITS

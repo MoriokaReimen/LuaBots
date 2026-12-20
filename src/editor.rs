@@ -30,7 +30,7 @@ pub const BUILD_OK: &str = "build ok";
 /// Loads `code` as the Lua file `player.lua` of robot ID 1 without calling
 /// `update` (FR-6); `Build` and `Play` both use it (FR-9).
 ///
-/// `code` is the text of the edit area and `seed` is the seed of the run.
+/// `code` is the text of the edit area and `seed` is the seed of the next match.
 /// Returns the loaded script, with which `Play` can start the match; the
 /// status line is then [`BUILD_OK`].
 ///

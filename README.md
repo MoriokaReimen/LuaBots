@@ -12,7 +12,8 @@ The game opens with a Welcome Page. `Start Game` opens the code editor, and `Pla
 your robot (blue) against fifteen robots that run the thirteen sample bots in `bots/` (red).
 Press Escape in a match to go back to the editor; press Escape there to quit.
 When you win, lose or draw, the game goes back to the editor after 30 seconds, or at once with `OK` or Enter.
-The same `--seed` gives the same arena.
+Every match has a new random arena: robot positions, obstacles and health packs.
+With `--seed`, every match has the same arena; the seed of a match is shown at the bottom left.
 
 To run a match between any 2 to 16 Lua files without a window:
 

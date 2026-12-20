@@ -3,7 +3,7 @@ type: Requirement
 title: Code editor
 description: Edit the player's Lua code with syntax highlighting and automatic formatting inside the game window, build, save and load it, and start a match with it.
 status: stable
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-19T12:00:00Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T09:08:39Z" }
 ---
 
 # Code editor
@@ -28,7 +28,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), ID (ident
 - FR-5: The code stays as it is while a match runs and is shown again when the player comes back from the match.
 
 ### Buttons
-- FR-6: `Build` loads the code as Battle FR-5 to FR-9 load a Lua file that was given as `player.lua`, for robot ID 1 and the seed of the run. `update` is not called. On success the status line shows `build ok`. On failure it shows `player.lua: <message>`, with the message of Battle FR-7 to FR-9. A message that itself starts with `player.lua:` and a line number (a syntax error or an `error` call) is shown as it is, without a second `player.lua: ` before it.
+- FR-6: `Build` loads the code as Battle FR-5 to FR-9 load a Lua file that was given as `player.lua`, for robot ID 1 and the seed of the next match (Game window FR-6, FR-73). `update` is not called. On success the status line shows `build ok`. On failure it shows `player.lua: <message>`, with the message of Battle FR-7 to FR-9. A message that itself starts with `player.lua:` and a line number (a syntax error or an `error` call) is shown as it is, without a second `player.lua: ` before it.
 - FR-7: `Save` writes the code to the file, replacing it without asking. On success the status line shows `saved <file name>`. When the file cannot be written it shows `error: <file name>: cannot write file`.
 - FR-8: When the player chooses a file in the dialog of FR-20, `Load` replaces the code with the content of the chosen file, without asking, puts the cursor at the start of the code and forgets the changes of FR-13. The chosen file becomes the file, and the status line shows `loaded <file name>`. When the chosen file cannot be read as UTF-8 text, the code and the file stay as they are and the status line shows `error: <name>: cannot read file`, where `<name>` is the name of the chosen file without its directory.
 - FR-9: `Play` does what `Build` does. On failure the status line shows the failure message of FR-6 and the Code editor stays. On success a match starts in which the code controls the player's robot (Game window FR-29). `Play` does not save the code.
