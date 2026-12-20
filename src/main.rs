@@ -59,7 +59,8 @@ const ENEMIES: [(&str, &str); 13] = [
 /// Opens the game window: write a robot in Lua and fight fifteen built-in robots.
 #[derive(Parser)]
 struct Args {
-    /// Seed of the generated arena and of `math.random` (default: the clock).
+    /// Seed of the arena and of `math.random` in every match (default: a new
+    /// one from the clock for each match).
     #[arg(long, value_name = "N")]
     seed: Option<u64>,
 }
@@ -250,7 +251,8 @@ impl View {
 }
 
 fn main() -> ExitCode {
-    let seed = Args::parse().seed.unwrap_or_else(|| seed_at(date::now()));
+    let fixed = Args::parse().seed;
+    let seed = next_seed(fixed, date::now());
     println!("seed: {seed}");
     let conf = Conf {
         window_title: "LuaBots".to_string(),
@@ -262,8 +264,14 @@ fn main() -> ExitCode {
     // What `#[macroquad::main]` expands to; called here so that the window
     // opens only after the arguments are checked and the seed is printed
     // (FR-1, FR-5).
-    macroquad::Window::from_config(conf, run(seed));
+    macroquad::Window::from_config(conf, run(fixed, seed));
     ExitCode::SUCCESS
+}
+
+/// The seed of the next match (FR-4, FR-6, FR-73): `fixed`, the value of
+/// `--seed`, or the one made from the time `seconds` after the Unix epoch.
+fn next_seed(fixed: Option<u64>, seconds: f64) -> u64 {
+    fixed.unwrap_or_else(|| seed_at(seconds))
 }
 
 /// The seed made from the time `seconds` after the Unix epoch (FR-4, Web
@@ -390,8 +398,8 @@ impl Playing {
 }
 
 /// Shows the screens until the player leaves the game (FR-24, FR-27).
-/// `seed` is the seed of every match of this run.
-async fn run(seed: u64) {
+/// `fixed` is the value of `--seed` and `seed` the seed of the first match.
+async fn run(fixed: Option<u64>, mut seed: u64) {
     let sprites = Sprites::load();
     // Lives across the screens and matches (Code editor FR-3 to FR-5).
     let mut code = Code {
@@ -411,7 +419,13 @@ async fn run(seed: u64) {
         screen = match current {
             Screen::Welcome => welcome(&sprites.welcome),
             Screen::Editor => code.screen(seed),
-            Screen::Match(playing) => play(playing, seed, &sprites),
+            Screen::Match(playing) => {
+                let next = play(playing, seed, &sprites);
+                if matches!(next, Some(Screen::Editor)) {
+                    seed = next_seed(fixed, date::now());
+                }
+                next
+            }
         };
         next_frame().await;
     }
@@ -457,7 +471,7 @@ struct Code {
 impl Code {
     /// Draws the Code editor screen (Code editor FR-1, FR-2) and returns the
     /// next screen, `None` to end the command (FR-27). `seed` is the seed of
-    /// the run.
+    /// the next match.
     fn screen(&mut self, seed: u64) -> Option<Screen> {
         let size = EDITOR_TEXT * View::current().scale;
         let row = size * 3.0;
@@ -1015,6 +1029,22 @@ mod tests {
         for (index, bot) in BOTS.iter().enumerate().skip(1) {
             assert_eq!(*bot, FILES[(index - 1) % 13], "robot {}", index + 1);
         }
+    }
+
+    #[test]
+    fn ac_62_fixed_seed_is_the_seed_of_every_match() {
+        assert_eq!(next_seed(Some(1), 1.5), 1);
+        assert_eq!(next_seed(Some(1), 2.5), 1);
+    }
+
+    #[test]
+    fn ac_63_seed_from_the_clock_changes_the_robot_starts() {
+        let (first, second) = (next_seed(None, 1.5), next_seed(None, 2.5));
+        assert_eq!((first, second), (1_500_000_000, 2_500_000_000));
+        assert_ne!(
+            arena::generate(first, 16).robots,
+            arena::generate(second, 16).robots
+        );
     }
 
     #[test]

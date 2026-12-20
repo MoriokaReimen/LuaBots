@@ -3,7 +3,7 @@ type: Requirement
 title: Game window
 description: The game the player runs, with a Welcome Page, the code editor and live matches against the built-in robots in a window.
 status: stable
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-19T14:09:07Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T09:01:11Z" }
 ---
 
 # Game window
@@ -23,9 +23,10 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 - FR-1: `luabots [--seed <N>]` opens the game window. It takes no file arguments: any other argument is a wrong argument (contract C-3).
 - FR-2: (removed)
 - FR-3: (removed)
-- FR-4: Without `--seed`, the seed is chosen from the system clock. `<N>` is an unsigned 64-bit integer.
-- FR-5: Before the window opens, stdout gets the line `seed: <N>`.
-- FR-6: Every match of one run has sixteen robots and uses the arena generated from the seed for sixteen robots as in Battle FR-14 to FR-18, so every match of a run starts the same.
+- FR-4: Without `--seed`, the seed of each match is chosen from the system clock (FR-73). `<N>` is an unsigned 64-bit integer.
+- FR-5: Before the window opens, stdout gets the line `seed: <N>` with the seed of the first match. The seeds of later matches are not written to stdout; FR-17 shows them.
+- FR-6: Every match has sixteen robots and uses the arena generated from the seed of the match for sixteen robots as in Battle FR-14 to FR-18. With `--seed`, every match of the run uses that seed, so every match of the run starts the same.
+- FR-73: Without `--seed`, a new seed is chosen from the system clock each time a match ends or is left and the Code editor opens, so the next match has other robot positions and angles, obstacles and health pack positions.
 - FR-7: A robot's runtime errors and its `print` output are written to stderr as in Battle FR-36 and FR-48.
 
 ### Window
@@ -43,7 +44,7 @@ Abbreviations: FR (functional requirement), AC (acceptance criterion), HP (hit p
 - FR-16: When a robot is destroyed, an explosion (a circle that grows from radius 24 to radius 72) is drawn at its last position for the next 10 match frames. It is drawn with `explosion.png`, a row of five square pictures, as a square whose side is twice the radius. Picture `floor((radius − 24) × 5 / 48)` (0 to 4, never more than 4) is used. When the match ends during those frames, the explosion still finishes at the same speed (one step per 0.05 seconds) and then disappears.
 
 ### Texts
-- FR-17: The top-left corner of the side panel shows the time left as `<m>:<ss>`, in a text 36 field units high. The bottom-left corner of the side panel shows `seed <N>` in a text 20 field units high, so that the longest seed (20 digits) stays inside the panel. The time left is `ceil((3600 − frames simulated) / 20)` seconds, so it starts at `3:00` and ends at `0:00`.
+- FR-17: The top-left corner of the side panel shows the time left as `<m>:<ss>`, in a text 36 field units high. The bottom-left corner of the side panel shows `seed <N>`, with the seed of the match, in a text 20 field units high, so that the longest seed (20 digits) stays inside the panel. The time left is `ceil((3600 − frames simulated) / 20)` seconds, so it starts at `3:00` and ends at `0:00`.
 - FR-18: (removed; replaced by the status cards of FR-30 to FR-36)
 - FR-19: A banner in the middle of the field, in a text 96 field units high, shows the player's outcome:
 
@@ -171,6 +172,9 @@ Where such an AC names a pure function, a unit test of that function covers it.
 - AC-59 (FR-68): The bullet-center function gives, for a machine gun bullet at (500, 300) with velocity (600, 0), (500, 313.5) after 1 frame of flight, (500, 307.5) after 5 frames and (500, 300) after 10 and 25 frames; for one at (500, 300) with velocity (0, 600), (486.5, 300) after 1 frame; and (500, 300) for a shell and a missile after 1 frame (unit test, to 6 decimals).
 - AC-60 (FR-69, FR-70, FR-71, FR-72): For each of `phantom.lua`, `berserker.lua` and `vulture.lua`, when `luabots-sim --seed <n> bots/<file> bots/brawler.lua` (paths from the repository root) is run for each seed `<n>` from 1 to 5, then the exit code is 0, stderr is empty, and stdout has the line `result: win 1` for at least 4 of the 5 seeds.
 - AC-61 (FR-69, FR-70, FR-71, manual): During a match, the phantom is seen to stay away from groups and dodge, the berserker to rush a single enemy, strike it and back off, and the vulture to close in on damaged enemies.
+- AC-62 (FR-6): With `--seed 1`, the seed of the next match is 1 at the times 1.5 and 2.5 seconds after the Unix epoch (unit test).
+- AC-63 (FR-4, FR-73): Without `--seed`, the seed of the next match is 1500000000 at the time 1.5 seconds after the Unix epoch and 2500000000 at the time 2.5 seconds after it, and the arenas generated from these two seeds for sixteen robots have different robot starts (unit test).
+- AC-64 (FR-5, FR-17, FR-73, manual): When `luabots` is started without `--seed`, then the first match shows the seed that stdout got. After Escape and `Play`, the second match shows another seed and other robot positions, and stdout has no second line.
 - AC-27 (FR-41): The flame-center function gives (64, 300) for a robot at (100, 300) with angle 0 and (100, 264) with angle π/2 (unit test, to 6 decimals).
 - AC-28 (FR-38): In a match with robot 1 at (100, 300) and robot 2 at (500, 300), both with angle 0 and no obstacles, where robot 1 fires its cannon only in frame 0 and robot 2 always returns throttle 0 and `boost = true`: after frame 0 the engine reports exactly one shot (robot 1, cannon) and no impact; after frame 1 no shot and no impact; after frame 18 exactly one impact, of the cannon, at (476, 300) to 6 decimals. Robot 2 never counts as moving with boost, because it does not move. With robot 1 returning throttle 100 and `boost = true`, the engine reports robot 1 as moving with boost after frame 0 (unit test).
 - AC-29 (FR-13, FR-21, FR-39, FR-40, FR-41, FR-42, manual): During a match, the hunter's turret turns toward its target while its hull points elsewhere; every shot shows a flash, a large one at the end of the long cannon for the cannon and a small one at the end of the rotary gun on the right arm for the machine gun, and the machine gun's bullets come from that gun; a cannon shell that hits a robot or an obstacle shows a short blast with a ring and smoke there, and a machine gun round shows sparks and dust; a boosting robot has a flickering flame behind it.
