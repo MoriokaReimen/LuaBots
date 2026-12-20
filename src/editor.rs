@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-// The browser storage in the place of the files (Web version FR-5 to FR-7).
+// The browser in the place of the files (Web version FR-6 and FR-7).
 #[cfg(target_arch = "wasm32")]
 use luabots_web as fs;
 
@@ -57,8 +57,17 @@ fn name(path: &Path) -> String {
 /// Returns the status line: `saved <file name>`, or
 /// `error: <file name>: cannot write file` when the file cannot be written
 /// (e.g. its directory does not exist).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save(path: &Path, code: &str) -> String {
-    match fs::write(path, code) {
+    saved(path, fs::write(path, code))
+}
+
+/// The status line after `Save` to the file `path` (FR-7, Web version
+/// FR-5): `saved <file name>` when `result` is `Ok`, otherwise
+/// `error: <file name>: cannot write file`, with the name of the file without
+/// its directory (FR-10).
+pub fn saved(path: &Path, result: std::io::Result<()>) -> String {
+    match result {
         Ok(()) => format!("saved {}", name(path)),
         Err(_) => format!("error: {}: cannot write file", name(path)),
     }
@@ -127,6 +136,43 @@ mod tests {
     #[test]
     fn fr_8_loaded_keeps_spaces_in_the_file_name() {
         assert_eq!(loaded(Path::new("/a b/my bot.lua")), "loaded my bot.lua");
+    }
+
+    /// A failed write for [`saved`].
+    fn refused() -> std::io::Result<()> {
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    }
+
+    #[test]
+    fn web_version_ac_18_a_save_names_the_file() {
+        assert_eq!(saved(Path::new("hunter.lua"), Ok(())), "saved hunter.lua");
+    }
+
+    #[test]
+    fn web_version_ac_18_a_failed_save_names_the_file() {
+        assert_eq!(
+            saved(Path::new("hunter.lua"), refused()),
+            "error: hunter.lua: cannot write file"
+        );
+    }
+
+    #[test]
+    fn web_version_ac_18_a_failed_load_names_the_file() {
+        // No file name can hold a NUL, so this fails without reading the disk.
+        assert_eq!(
+            load(Path::new("\0/hunter.lua")),
+            Err("error: hunter.lua: cannot read file".to_string())
+        );
+    }
+
+    #[test]
+    fn fr_7_fr_10_saved_names_the_file_without_its_directory() {
+        let path = Path::new("/a b/my größe.lua");
+        assert_eq!(saved(path, Ok(())), "saved my größe.lua");
+        assert_eq!(
+            saved(path, refused()),
+            "error: my größe.lua: cannot write file"
+        );
     }
 
     #[test]
