@@ -1,136 +1,135 @@
--- Ace: dodges bullets by simulating its own moves a few frames ahead, circles its target with
--- stop-and-go driving, and fires only shots that are predicted to hit (lead aim, clear line of fire).
--- Also fires homing missiles at its target, strikes an enemy in reach and raises the shield against a
--- shell or missile that comes at its front.
--- Globals keep their values between frames.
-local PI, TAU = math.pi, 2 * math.pi
+-- Ace: dodges bullets, missiles and strikes by simulating its own moves 14 frames ahead, keeps 300 away from its target
+-- and fires only shots that are predicted to hit.
+-- Raises the shield against a shell or missile that comes at its front, and shoots at missiles that come at it.
+-- Dodging, leading shots and the choice of the move work the same in all bots with `simulate`; `plan` is what differs.
+-- Variables outside functions keep their values between frames.
+local PI = math.pi
 local R = 24 -- robot radius
 local DT = 0.05 -- seconds per frame
 local HORIZON = 14 -- frames simulated ahead for every candidate move
-local SPEED = { cannon = 20, machine_gun = 30 } -- bullet speed per frame
+local CONE = PI / 3 -- half width of the front that the strike and the shield cover
+-- Weights of a candidate move: 1 HP of bullet damage counts CARE, a strike that hits us FEAR per HP, and one we land RAGE
+local CARE, FEAR, RAGE = 2, 2.5, 0.6
 local DAMAGE = { cannon = 20, machine_gun = 2, missile = 25 }
--- Patrol points that together see the whole field (view radius 400)
 local WAYPOINTS = {
   { 280, 280 }, { 960, 300 }, { 1640, 280 }, { 1620, 720 }, { 1640, 1160 }, { 960, 1140 }, { 280, 1160 }, { 300, 720 },
   { 960, 720 },
 }
 
-local seen = {} -- [id] = what we know about an enemy: x, y, angle, omega (turn per frame), frame
-local mood = { throttle = 100, turn = 100, until_frame = 0 } -- random preference: makes the driving hard to predict
+local seen = {} -- [id] = what we know about an enemy
+local packs = {} -- health packs seen and not known to be gone
 local boost_locked = false
-local waypoint = nil
-local waypoint_since = 0 -- frame in which we started for the current patrol point
+local waypoint, waypoint_since = nil, 0
 local detour = { until_frame = 0 }
 local progress = { frame = 0, dist = math.huge }
+local last_hp = 100
 
-local function wrap(a) -- angle into -pi..pi
-  return (a + PI) % TAU - PI
-end
+-- The angle `a` in -pi..pi
+local function wrap(a) return (a + PI) % (2 * PI) - PI end
+local function clamp(v, lo, hi) return v < lo and lo or (v > hi and hi or v) end
+local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
 
-local function clamp(v, lo, hi)
-  return v < lo and lo or (v > hi and hi or v)
-end
-
--- Squared distance from the point (cx, cy) to the segment (px, py)-(qx, qy)
-local function seg_d2(px, py, qx, qy, cx, cy)
-  local dx, dy = qx - px, qy - py
+-- Squared distance from the point (cx, cy) to the segment that starts at (px, py) and goes (dx, dy)
+local function seg_d2(px, py, dx, dy, cx, cy)
   local l2 = dx * dx + dy * dy
-  local t = l2 > 0 and clamp(((cx - px) * dx + (cy - py) * dy) / l2, 0, 1) or 0
+  local t = l2 > 0 and ((cx - px) * dx + (cy - py) * dy) / l2 or 0
+  if t < 0 then t = 0 elseif t > 1 then t = 1 end
   local ex, ey = px + dx * t - cx, py + dy * t - cy
   return ex * ex + ey * ey
 end
 
--- Whether the segment (px, py)-(qx, qy) touches the obstacle `o`
-local function seg_hits_rect(px, py, qx, qy, o)
+-- Where on the segment (0 to 1) from (px, py) to (qx, qy) the obstacle `o` starts; nil when it is not touched
+local function enters(px, py, qx, qy, o)
   local t0, t1 = 0, 1
   local dx, dy = qx - px, qy - py
-  local function clip(d, lo, hi, p)
-    if d == 0 then return p >= lo and p <= hi end
-    local a, b = (lo - p) / d, (hi - p) / d
+  if dx == 0 then
+    if px < o.x or px > o.x + o.width then return nil end
+  else
+    local a, b = (o.x - px) / dx, (o.x + o.width - px) / dx
     if a > b then a, b = b, a end
-    if a > t0 then t0 = a end
-    if b < t1 then t1 = b end
-    return t0 <= t1
+    t0, t1 = math.max(t0, a), math.min(t1, b)
   end
-  return clip(dx, o.x, o.x + o.width, px) and clip(dy, o.y, o.y + o.height, py)
+  if dy == 0 then
+    if py < o.y or py > o.y + o.height then return nil end
+  else
+    local a, b = (o.y - py) / dy, (o.y + o.height - py) / dy
+    if a > b then a, b = b, a end
+    t0, t1 = math.max(t0, a), math.min(t1, b)
+  end
+  return t0 <= t1 and t0 or nil
 end
 
--- Whether a robot centered on (x, y) would overlap an obstacle or another robot
-local function blocked(x, y, obstacles, robots)
+-- Whether no obstacle is between (px, py) and (qx, qy)
+local function clear_shot(px, py, qx, qy, obstacles)
   for i = 1, #obstacles do
-    local o = obstacles[i]
-    local dx = x - clamp(x, o.x, o.x + o.width)
-    local dy = y - clamp(y, o.y, o.y + o.height)
+    if enters(px, py, qx, qy, obstacles[i]) then return false end
+  end
+  return true
+end
+
+-- The distance from (x, y) to the obstacle `o`
+local function obstacle_gap(x, y, o)
+  return math.sqrt((x - clamp(x, o.x, o.x + o.width)) ^ 2 + (y - clamp(y, o.y, o.y + o.height)) ^ 2)
+end
+
+-- Whether a robot centered on (x, y) would overlap an obstacle, or an enemy after `k` frames
+local function blocked(x, y, k, world)
+  for i = 1, #world.near do
+    local o = world.near[i]
+    local dx = x - (x < o.x and o.x or (x > o.x2 and o.x2 or x))
+    local dy = y - (y < o.y and o.y or (y > o.y2 and o.y2 or y))
     if dx * dx + dy * dy < R * R then return true end
   end
-  for i = 1, #robots do
-    local dx, dy = x - robots[i].x, y - robots[i].y
+  for i = 1, #world.close do
+    local p = world.close[i].path[k]
+    local dx, dy = x - p.x, y - p.y
     if dx * dx + dy * dy < 4 * R * R then return true end
   end
   return false
 end
 
--- One frame of our own movement, as the game does it: turn, then x, then y
-local function step(x, y, angle, turn, speed, world)
-  angle = angle + turn / 100 * PI / 20
-  local nx = clamp(x + math.cos(angle) * speed, R, world.width - R)
-  if not blocked(nx, y, world.obstacles, world.enemies) then x = nx end
-  local ny = clamp(y + math.sin(angle) * speed, R, world.height - R)
-  if not blocked(x, ny, world.obstacles, world.enemies) then y = ny end
-  return x, y, angle
-end
-
--- Where the enemy `e` will be after `k` frames: on a circle when it is turning, else straight on
-local function predict(e, k, world)
-  local x, y
-  local omega = e.omega or 0
-  if math.abs(omega) < 0.01 then
-    x, y = e.x + e.vx * DT * k, e.y + e.vy * DT * k
-  else
-    local speed = math.sqrt(e.vx * e.vx + e.vy * e.vy) * DT
-    x, y = e.x, e.y
-    for i = 1, k do
-      local heading = e.angle + omega * i
-      x, y = x + math.cos(heading) * speed, y + math.sin(heading) * speed
-    end
+-- Where the enemy `e` will be after 0 to `n` frames: on a circle when it is turning, else straight on
+local function path_of(e, n, world)
+  local path = { [0] = { x = e.x, y = e.y, angle = e.angle } }
+  local x, y, step = e.x, e.y, math.sqrt(e.vx * e.vx + e.vy * e.vy) * DT
+  local heading = step > 0 and math.atan(e.vy, e.vx) or e.angle
+  for k = 1, n do
+    local a = heading + e.omega * k
+    x = clamp(x + math.cos(a) * step, R, world.width - R)
+    y = clamp(y + math.sin(a) * step, R, world.height - R)
+    path[k] = { x = x, y = y, angle = e.angle + e.omega * k }
   end
-  return clamp(x, R, world.width - R), clamp(y, R, world.height - R)
+  return path
 end
 
--- Aim point and flight time (frames) of a bullet of `speed` fired from (px, py) at the enemy `e`
-local function intercept(px, py, e, speed, world)
-  for k = 1, 22 do
-    local x, y = predict(e, k, world)
-    local d = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
-    if d <= speed * k + R / 2 then return x, y, k end
-  end
-  return nil
-end
-
-local function clear_shot(px, py, qx, qy, obstacles)
-  for i = 1, #obstacles do
-    if seg_hits_rect(px, py, qx, qy, obstacles[i]) then return false end
-  end
-  return true
-end
-
--- Remembers every enemy in view and measures how fast it turns
-local function observe(input)
+-- Remembers every enemy in view and works out what the game does not tell: how fast it turns and when its
+-- strike is ready again
+local function observe(input, world)
+  local me, frame = input.self, input.frame
+  local lost = last_hp - me.hp
+  last_hp = me.hp
   for _, e in ipairs(input.enemies) do
-    local old = seen[e.id]
-    e.omega = old and old.frame == input.frame - 1 and wrap(e.angle - old.angle) or 0
-    seen[e.id] = { x = e.x, y = e.y, angle = e.angle, frame = input.frame }
+    local old = seen[e.id] or { strike = 0, frame = -9 }
+    e.omega = old.frame == frame - 1 and wrap(e.angle - old.angle) or 0
+    e.strike = old.strike
+    e.d = dist(e, me)
+    if lost >= 30 and e.d < 100 and math.abs(wrap(math.atan(me.y - e.y, me.x - e.x) - e.angle)) < 1.4 then
+      e.strike = frame + 39
+    end
+    seen[e.id] = { x = e.x, y = e.y, angle = e.angle, frame = frame, strike = e.strike }
+    e.path = path_of(e, 30, world)
   end
-end
-
--- The enemy to fight: near ones and weak ones first
-local function pick_target(me, enemies)
-  local target, best = nil, math.huge
-  for _, e in ipairs(enemies) do
-    local score = math.sqrt((e.x - me.x) ^ 2 + (e.y - me.y) ^ 2) + e.hp
-    if score < best then target, best = e, score end
+  -- Packs
+  for i = #packs, 1, -1 do
+    if dist(packs[i], me) < input.view_radius - 20 or frame - packs[i].frame > 600 then table.remove(packs, i) end
   end
-  return target
+  for _, p in ipairs(input.packs) do
+    local known = false
+    for _, q in ipairs(packs) do
+      if q.x == p.x and q.y == p.y then known, q.frame = true, frame end
+    end
+    if not known then packs[#packs + 1] = { x = p.x, y = p.y, frame = frame } end
+  end
 end
 
 -- Bullets of other robots that can reach us within the horizon, with their step per frame
@@ -138,30 +137,98 @@ local function threats(input)
   local me, list = input.self, {}
   local reach = (R + 15 * HORIZON) ^ 2
   for _, b in ipairs(input.bullets) do
-    if b.owner ~= me.id and #list < 40 then
+    if b.owner ~= me.id and #list < 30 then
       local vx, vy = b.vx * DT, b.vy * DT
-      if seg_d2(b.x, b.y, b.x + vx * HORIZON, b.y + vy * HORIZON, me.x, me.y) < reach then
-        list[#list + 1] = { x = b.x, y = b.y, vx = vx, vy = vy, damage = DAMAGE[b.type] or 2 }
+      if b.type == "missile" or seg_d2(b.x, b.y, vx * HORIZON, vy * HORIZON, me.x, me.y) < reach then
+        local life = HORIZON
+        if b.type ~= "missile" then
+          for _, o in ipairs(input.obstacles) do
+            local t = enters(b.x, b.y, b.x + vx * HORIZON, b.y + vy * HORIZON, o)
+            if t then life = math.min(life, math.ceil(t * HORIZON)) end
+          end
+        end
+        list[#list + 1] = {
+          x = b.x, y = b.y, vx = vx, vy = vy, damage = DAMAGE[b.type] or 2, life = life,
+          heading = b.type == "missile" and math.atan(vy, vx) or nil,
+        }
       end
     end
   end
   return list
 end
 
--- Where to drive while no enemy is in view: the place an enemy was seen last, else the next patrol point
+-- Simulates `turn` for `n` frames and then `turn2`, at `speed` per frame. Returns the harm: damage from the
+-- bullets and the strikes of enemies, less what our own strike deals; then the positions after the first
+-- frame and at the end.
+local function simulate(me, turn, turn2, n, speed, bullets, world)
+  local x, y, angle = me.x, me.y, me.angle
+  local x1, y1, a1
+  local harm = 0
+  local hit, struck, our_strike = {}, {}, false
+  local mx, my, mh = {}, {}, {}
+  local guard = me.shield_wait == 0 and speed <= 5
+  for k = 1, HORIZON do
+    angle = angle + (k <= n and turn or turn2) * PI / 2000
+    if speed > 0 then
+      local nx = clamp(x + math.cos(angle) * speed, R, world.width - R)
+      if not blocked(nx, y, k, world) then x = nx end
+      local ny = clamp(y + math.sin(angle) * speed, R, world.height - R)
+      if not blocked(x, ny, k, world) then y = ny end
+    end
+    if k == 1 then x1, y1, a1 = x, y, angle end
+    for i = 1, #bullets do
+      local b = bullets[i]
+      if not hit[i] and k <= b.life then
+        local bx, by, vx, vy = b.x + b.vx * (k - 1), b.y + b.vy * (k - 1), b.vx, b.vy
+        if b.heading then -- a missile turns toward us
+          bx, by = mx[i] or b.x, my[i] or b.y
+          local h = mh[i] or b.heading
+          h = h + clamp(wrap(math.atan(y - by, x - bx) - h), -PI / 30, PI / 30)
+          vx, vy = math.cos(h) * 12, math.sin(h) * 12
+          mx[i], my[i], mh[i] = bx + vx, by + vy, h
+        end
+        if seg_d2(bx, by, vx, vy, x, y) < 729 then -- a robot's radius and a little more
+          hit[i] = true
+          local d = b.damage * (1 + 1 / k) -- sooner is worse: less time to change the plan
+          if guard and math.abs(wrap(math.atan(by - y, bx - x) - angle)) < 1 then d = d * (b.damage > 2 and 0 or 0.4) end
+          harm = harm + d * CARE
+        end
+      end
+    end
+    for i = 1, #world.close do
+      local e = world.close[i]
+      local p = e.path[k]
+      local dx, dy = p.x - x, p.y - y
+      if dx * dx + dy * dy <= 6400 then
+        local dir = math.atan(dy, dx)
+        if not struck[i] and world.frame + k > e.strike and math.abs(wrap(dir + PI - p.angle)) <= CONE + 0.2 then
+          struck[i] = true
+          harm = harm + 30 * FEAR * (1.3 - k / HORIZON)
+        end
+        if not our_strike and k > me.melee.wait and math.abs(wrap(dir - angle)) <= CONE then
+          our_strike = true
+          harm = harm - 30 * RAGE * (1.3 - k / HORIZON)
+        end
+      end
+    end
+  end
+  return harm, x1, y1, a1, x, y, angle
+end
+
+-- Where to drive while nothing else is to be done
 local function search_goal(input)
   local me, frame = input.self, input.frame
   if frame < detour.until_frame then return detour.x, detour.y end
   local gx, gy, newest = nil, nil, frame - 400
-  for id, s in pairs(seen) do
-    if (s.x - me.x) ^ 2 + (s.y - me.y) ^ 2 < 300 ^ 2 then
-      seen[id] = nil -- we are there and it is not: forget it
+  for _, s in pairs(seen) do
+    if dist(s, me) < 300 and s.frame < frame then
+      s.frame = -999 -- we are there and it is not
     elseif s.frame > newest then
       gx, gy, newest = s.x, s.y, s.frame
     end
   end
   if not gx then
-    if not waypoint then -- start with the nearest patrol point
+    if not waypoint then
       local best = math.huge
       for i, p in ipairs(WAYPOINTS) do
         local d = (p[1] - me.x) ^ 2 + (p[2] - me.y) ^ 2
@@ -169,97 +236,75 @@ local function search_goal(input)
       end
     end
     local p = WAYPOINTS[waypoint]
-    -- Arrived, or it cannot be reached (an obstacle is on it): go on to the next one
-    if (p[1] - me.x) ^ 2 + (p[2] - me.y) ^ 2 < 40 ^ 2 or frame - waypoint_since > 400 then
+    if (p[1] - me.x) ^ 2 + (p[2] - me.y) ^ 2 < 60 ^ 2 or frame - waypoint_since > 400 then
       waypoint = waypoint % #WAYPOINTS + 1
       waypoint_since = frame
       p = WAYPOINTS[waypoint]
     end
     gx, gy = p[1], p[2]
   end
-  -- No progress for 2 seconds (an obstacle is in the way): drive somewhere else for a while
-  local dist = math.sqrt((gx - me.x) ^ 2 + (gy - me.y) ^ 2)
+  return gx, gy
+end
+
+-- Leaves for a random place when 2 seconds brought us no nearer to the goal
+local function unstick(input, gx, gy)
+  local me, frame = input.self, input.frame
+  local d = math.sqrt((gx - me.x) ^ 2 + (gy - me.y) ^ 2)
   if frame - progress.frame >= 40 then
-    if dist > progress.dist - 40 then
+    if d > progress.dist - 40 and frame - progress.frame < 45 then
       detour.x = clamp(me.x + math.random(-350, 350), 60, input.field.width - 60)
       detour.y = clamp(me.y + math.random(-350, 350), 60, input.field.height - 60)
       detour.until_frame = frame + 50
     end
-    progress.frame, progress.dist = frame, dist
+    progress.frame, progress.dist = frame, d
   end
-  return gx, gy
 end
 
--- Simulates driving with (turn, speed) for the whole horizon. Returns the damage taken from
--- `bullets`, the position after the first frame and the position at the end.
-local function simulate(me, turn, speed, bullets, world)
-  local x, y, angle = me.x, me.y, me.angle
-  local x1, y1
-  local damage, hit = 0, {}
-  local reach = (R + 3) ^ 2
-  for k = 1, HORIZON do
-    x, y, angle = step(x, y, angle, turn, speed, world)
-    if k == 1 then x1, y1 = x, y end
-    for i = 1, #bullets do
-      local b = bullets[i]
-      if not hit[i] then
-        local bx, by = b.x + b.vx * (k - 1), b.y + b.vy * (k - 1)
-        if seg_d2(bx, by, bx + b.vx, by + b.vy, x, y) < reach then
-          hit[i] = true
-          damage = damage + b.damage * (1 + 1 / k) -- sooner is worse: less time to change the plan
-        end
-      end
-    end
-  end
-  return damage, x1, y1, x, y
-end
-
--- How bad the end position (x, y) of a candidate move is, apart from bullets
-local function position_cost(x, y, me, goal, world)
-  local cost = 0
-  local dist = math.sqrt((goal.x - x) ^ 2 + (goal.y - y) ^ 2)
+-- How bad the end position of a candidate move is, apart from harm
+local function position_cost(x, y, angle, me, goal, world)
+  local d = math.sqrt((goal.x - x) ^ 2 + (goal.y - y) ^ 2)
+  local cost
   if goal.range then
-    cost = math.abs(dist - goal.range) * 0.5
-    -- Moving across the enemy's line of fire is what makes its shots miss
-    local dx, dy = goal.x - me.x, goal.y - me.y
-    local len = math.sqrt(dx * dx + dy * dy) + 1e-9
-    cost = cost - math.abs((x - me.x) * dy - (y - me.y) * dx) / len * 0.3
+    cost = math.abs(d - goal.range)
+    local off = math.abs(wrap(math.atan(goal.y - y, goal.x - x) - angle))
+    cost = cost + off * goal.face
   else
-    cost = dist
+    cost = d
+    cost = cost + math.abs(wrap(math.atan(goal.y - y, goal.x - x) - angle)) * 10
   end
-  for _, e in ipairs(world.enemies) do -- keep away from every enemy, not only the target
-    local d = math.sqrt((e.x - x) ^ 2 + (e.y - y) ^ 2)
-    if d < 150 then cost = cost + (150 - d) * 0.6 end
+  for _, e in ipairs(world.enemies) do
+    if e ~= goal.target then
+      local p = e.path[HORIZON]
+      local gap = math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2)
+      if gap < 300 then cost = cost + (300 - gap) * 0.6 end -- keep away from everyone but the target
+    end
   end
   local edge = math.min(x, y, world.width - x, world.height - y)
   if edge < 70 then cost = cost + (70 - edge) * 0.5 end
   return cost
 end
 
--- Picks the turn, throttle and boost with the lowest cost
+local TURNS = { -100, -50, 0, 50, 100 }
+
+-- The turn, throttle and boost with the lowest cost, and where they bring us in this frame
 local function drive(input, goal, world)
   local me = input.self
-  if input.frame >= mood.until_frame then
-    mood.throttle = math.random() < 0.7 and 100 or 0
-    mood.turn = math.random(-1, 1) * 100
-    mood.until_frame = input.frame + math.random(8, 24)
-  end
-  if me.boost_left <= 1 then boost_locked = true elseif me.boost_left >= 100 then boost_locked = false end
+  if me.boost_left <= 0.5 then boost_locked = true elseif me.boost_left >= 100 then boost_locked = false end
+  local can_boost = not boost_locked and me.boost_left > 0.5
   local bullets = threats(input)
   local best = { cost = math.huge }
-  for _, turn in ipairs({ -100, -50, 0, 50, 100 }) do
-    for _, speed in ipairs({ 0, 5, 15 }) do
-      local boost = speed == 15
-      if not boost or (not boost_locked and me.boost_left > 6) then
-        local damage, x1, y1, x, y = simulate(me, turn, speed, bullets, world)
-        local cost = damage * 100 + position_cost(x, y, me, goal, world)
-        if boost then cost = cost + (goal.range and 25 or 60) end -- keep the reserve for dodging
-        if goal.range then -- the mood only matters while someone can shoot at us
-          if (speed > 0) ~= (mood.throttle > 0) then cost = cost + 10 end
-          if turn * mood.turn < 0 then cost = cost + 6 end
-        end
-        if cost < best.cost then
-          best = { cost = cost, turn = turn, throttle = speed > 0 and 100 or 0, boost = boost, x = x1, y = y1 }
+  for _, speed in ipairs({ 0, 5, 15 }) do
+    if speed < 15 or can_boost then
+      for _, turn in ipairs(TURNS) do
+        for _, turn2 in ipairs({ turn, 0 }) do
+          if turn2 == turn or turn ~= 0 then
+            local harm, x1, y1, a1, x, y, a = simulate(me, turn, turn2, 5, speed, bullets, world)
+            local cost = harm * 10 + position_cost(x, y, a, me, goal, world)
+            if speed == 15 then cost = cost + goal.thrift * (2 - me.boost_left / 100) end
+            if cost < best.cost then
+              best = { cost = cost, turn = turn, throttle = speed > 0 and 100 or 0, boost = speed == 15, x = x1, y = y1, angle = a1 }
+            end
+          end
         end
       end
     end
@@ -267,37 +312,59 @@ local function drive(input, goal, world)
   return best
 end
 
--- Aims the turret at `target` from (px, py), our position after this frame's move, and decides
--- which weapon fires. Returns the keys `aim`, `cannon` and `machine_gun`.
-local function shoot(me, target, px, py, world)
-  local cannon_first = me.cannon.wait <= me.machine_gun.wait
-  local weapon = cannon_first and "cannon" or "machine_gun"
-  local x, y, k = intercept(px, py, target, SPEED[weapon], world)
-  if not x then return { aim = math.deg(math.atan(target.y - py, target.x - px)) } end
-  local aim = math.deg(math.atan(y - py, x - px))
-  local out = { aim = aim }
-  local off = math.abs((me.turret - aim + 180) % 360 - 180)
-  local still = target.vx == 0 and target.vy == 0
-  -- A far cannon shot at a moving target is too easy to dodge, and the next one is 5 seconds away
-  local in_range = still or k <= (weapon == "cannon" and 15 or 14)
-  if me[weapon].wait == 0 and off <= 17.5 and in_range and clear_shot(px, py, x, y, world.obstacles) then
-    out[weapon] = true
+-- Aim point and flight time (frames) of a bullet of `speed` per frame fired from (px, py) at the enemy `e`
+local function intercept(px, py, e, speed)
+  for k = 1, 30 do
+    local p = e.path[k]
+    if math.sqrt((p.x - px) ^ 2 + (p.y - py) ^ 2) <= speed * k + R / 2 then return p.x, p.y, k end
   end
-  return out
+  return nil
+end
+
+-- Aims at `target` from where we are after this frame's move and fires what will probably hit
+local function shoot(me, target, move, world, out)
+  local d1 = math.sqrt((target.path[1].x - move.x) ^ 2 + (target.path[1].y - move.y) ^ 2)
+  local still = target.vx == 0 and target.vy == 0
+  local slow = target.vx ^ 2 + target.vy ^ 2 < 110 ^ 2
+  local cannon = me.cannon.wait == 0 or me.machine_gun.wait > me.cannon.wait
+  local x, y, k = intercept(move.x, move.y, target, cannon and 20 or 30)
+  if not x then x, y, k = target.x, target.y, 99 end
+  local aim = math.atan(y - move.y, x - move.x)
+  out.aim = math.deg(aim)
+  local turret = math.rad(me.turret)
+  local after = turret + clamp(wrap(aim - turret), -PI / 10, PI / 10) -- the turret after this frame's turn
+  local miss = math.abs(wrap(aim - after)) * math.sqrt((x - move.x) ^ 2 + (y - move.y) ^ 2)
+  if miss < R * 0.8 and clear_shot(move.x, move.y, x, y, world.obstacles) then
+    out.cannon = k <= (still and 20 or (slow and 12 or 7))
+    out.machine_gun = k <= (still and 13 or 12)
+  end
+  -- a missile follows its target, so the direction needs to be only roughly right
+  local safe = d1 < 110
+  if not safe then
+    safe = true
+    for _, o in ipairs(world.obstacles) do
+      if obstacle_gap(move.x, move.y, o) < 90 then safe = false end
+    end
+  end
+  out.missile = safe and d1 <= 300 and math.abs(wrap(aim - after)) < 0.5
+    and clear_shot(move.x, move.y, target.path[1].x, target.path[1].y, world.obstacles)
+end
+
+-- Whether an enemy is in the reach of a strike after this frame's move. A little generous: a wasted strike costs
+-- less than a late one
+local function strike(me, move, world)
+  for _, e in ipairs(world.enemies) do
+    local p = e.path[1]
+    local dx, dy = p.x - move.x, p.y - move.y
+    if dx * dx + dy * dy <= 84 ^ 2 and math.abs(wrap(math.atan(dy, dx) - move.angle)) <= CONE + 0.05 then return true end
+  end
+  return false
 end
 
 -- Whether (x, y) is within 60 degrees of the hull's direction: the front, which the strike and the shield cover
 local function in_front(me, x, y)
   local off = (math.atan(y - me.y, x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
   return math.abs(off) <= math.pi / 3
-end
-
--- Whether an enemy is in the reach of a strike: within 80 and in front
-local function in_reach(me, enemies)
-  for _, e in ipairs(enemies) do
-    if (e.x - me.x) ^ 2 + (e.y - me.y) ^ 2 <= 80 ^ 2 and in_front(me, e.x, e.y) then return true end
-  end
-  return false
 end
 
 -- Whether a cannon shell or a missile of another robot comes at our front: within 150, flying toward us
@@ -342,43 +409,6 @@ local function shoot_missiles(me, bullets, out)
   out.machine_gun = math.abs((me.turret - out.aim + 180) % 360 - 180) <= 10
 end
 
--- Whether an obstacle is nearer than 90: a missile that stops on it explodes, and the blast would hurt us
-local function obstacle_near(me, obstacles)
-  for _, o in ipairs(obstacles) do
-    local dx = me.x - math.max(o.x, math.min(me.x, o.x + o.width))
-    local dy = me.y - math.max(o.y, math.min(me.y, o.y + o.height))
-    if dx * dx + dy * dy < 90 ^ 2 then return true end
-  end
-  return false
-end
-
--- Driving, aiming and firing cannon and machine gun
-local function act(input)
-  local me = input.self
-  local world = {
-    width = input.field.width,
-    height = input.field.height,
-    obstacles = input.obstacles,
-    enemies = input.enemies,
-  }
-  observe(input)
-  local target = pick_target(me, input.enemies)
-  local goal
-  if target then
-    -- Nothing to shoot with for a while: stay farther away, where bullets are easier to dodge
-    local reloading = me.cannon.wait > 40 and me.machine_gun.wait > 40
-    goal = { x = target.x, y = target.y, range = reloading and 340 or 230 }
-    progress.frame, progress.dist = input.frame, math.huge
-  else
-    local x, y = search_goal(input)
-    goal = { x = x, y = y }
-  end
-  local move = drive(input, goal, world)
-  local out = target and shoot(me, target, move.x, move.y, world) or {}
-  out.turn, out.throttle, out.boost = move.turn, move.throttle, move.boost
-  return out
-end
-
 -- Goes for a health pack: while HP is at most 70 and a pack is in view, turns the hull toward the nearest
 -- one at full throttle. The turret and the weapons in `out` stay as they are. Returns `out`.
 local function seek_pack(input, out)
@@ -391,17 +421,61 @@ local function seek_pack(input, out)
   if pack then
     local diff = (math.atan(pack.y - me.y, pack.x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
     out.turn, out.throttle = diff / (math.pi / 20) * 100, 100
+    out.boost = math.abs(diff) < 0.5 -- the quicker we are there, the fewer hits we take on the way
   end
   return out
 end
 
+-- Decides what to fight and where to drive. Returns the goal and the target, which is nil when no enemy is in view.
+-- goal.range: the distance to keep; nil: drive right there. goal.thrift: what boosting costs. goal.face: what
+-- pointing the hull away from the goal costs.
+local function plan(input)
+  local me = input.self
+  local target, best = nil, math.huge
+  for _, e in ipairs(input.enemies) do
+    local score = e.d + e.hp * 1.5
+    if score < best then target, best = e, score end
+  end
+  local pack, near = nil, math.huge
+  for _, p in ipairs(packs) do
+    local d = dist(p, me)
+    if d < near then pack, near = p, d end
+  end
+  if pack and me.hp < 100 and near < (100 - me.hp) * 8 and not (target and target.d < 90) then
+    return { x = pack.x, y = pack.y, thrift = 30 }, target
+  end
+  if target then
+    local range = 300
+    local p = target.path[8] -- where it will be, not where it is
+    return { x = p.x, y = p.y, range = range, face = 0, thrift = 5, target = target }, target
+  end
+  local x, y = search_goal(input)
+  unstick(input, x, y)
+  return { x = x, y = y, thrift = 60 }, nil
+end
+
 function update(input)
   local me = input.self
-  local out = act(input)
-  out.missile = #input.enemies > 0 -- the turret already aims at the target, and the missile homes
-  out.melee = in_reach(me, input.enemies)
+  local world = { width = input.field.width, height = input.field.height, obstacles = input.obstacles,
+    enemies = input.enemies, near = {}, close = {}, frame = input.frame }
+  observe(input, world)
+  for _, o in ipairs(input.obstacles) do
+    if obstacle_gap(me.x, me.y, o) < 240 then
+      world.near[#world.near + 1] = { x = o.x, y = o.y, x2 = o.x + o.width, y2 = o.y + o.height }
+    end
+  end
+  for _, e in ipairs(input.enemies) do
+    if e.d < 330 then world.close[#world.close + 1] = e end
+  end
+  local goal, target = plan(input, world)
+  local move = drive(input, goal, world)
+  local out = { turn = move.turn, throttle = move.throttle, boost = move.boost }
+  if target then shoot(me, target, move, world, out) end
+  for _, o in ipairs(input.obstacles) do
+    if obstacle_gap(me.x, me.y, o) < 90 then out.missile = false end
+  end
+  out.melee = strike(me, move, world)
   out.shield = threatened(me, input.bullets)
   shoot_missiles(me, input.bullets, out)
-  if obstacle_near(me, input.obstacles) then out.missile = false end
   return seek_pack(input, out)
 end

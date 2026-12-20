@@ -1,6 +1,6 @@
 -- Never drives: turns its hull toward the nearest enemy in view and fires the cannon and the machine gun at it.
 -- Raises its shield instead against a shell or missile that comes at its front, and shoots at a missile
--- that comes at it with the machine gun. Turns on the spot to search.
+-- that comes at it with the machine gun. Strikes an enemy in reach. Turns on the spot to search.
 -- The nearest enemy in view and its distance; nil when no enemy is in view
 local function nearest(me, enemies)
   local target, best = nil, math.huge
@@ -17,10 +17,29 @@ local function turn_toward(me, angle)
   return diff / (math.pi / 20) * 100
 end
 
--- Whether (x, y) is within 60 degrees of the hull's direction: the front, which the shield covers
+-- Whether (x, y) is within 60 degrees of the hull's direction: the front, which the strike and the shield cover
 local function in_front(me, x, y)
   local off = (math.atan(y - me.y, x - me.x) - me.angle + math.pi) % (2 * math.pi) - math.pi
   return math.abs(off) <= math.pi / 3
+end
+
+-- Whether an enemy will be in the reach of a strike after this frame's moves: within 80 and in front
+local function in_reach(me, enemies)
+  for _, e in ipairs(enemies) do
+    local x, y = e.x + (e.vx - me.vx) * 0.05, e.y + (e.vy - me.vy) * 0.05
+    if (x - me.x) ^ 2 + (y - me.y) ^ 2 <= 80 ^ 2 and in_front(me, x, y) then return true end
+  end
+  return false
+end
+
+-- The field direction (radians) in which a bullet of `speed` per second fired now meets `e`, if `e` keeps its
+-- velocity, and its flight time in seconds: the time t solves |p + v t| = speed * t
+local function lead(me, e, speed)
+  local px, py = e.x - me.x, e.y - me.y
+  local a = e.vx ^ 2 + e.vy ^ 2 - speed ^ 2
+  local b = 2 * (px * e.vx + py * e.vy)
+  local t = (-b - math.sqrt(b * b - 4 * a * (px * px + py * py))) / (2 * a)
+  return math.atan(py + e.vy * t, px + e.vx * t), t
 end
 
 -- Whether a cannon shell or a missile of another robot comes at our front: within 150, flying toward us
@@ -73,9 +92,12 @@ function update(input)
   if target then
     local to_enemy = math.atan(target.y - me.y, target.x - me.x)
     out.turn = turn_toward(me, to_enemy)
-    out.aim = math.deg(to_enemy)
+    local aim = lead(me, target, me.cannon.wait == 0 and 400 or 600)
+    out.aim = math.deg(aim)
+    out.melee = in_reach(me, input.enemies)
     -- The shield forbids attacking, so the guns fire only while it is down
-    out.cannon, out.machine_gun = not shield, not shield
+    out.machine_gun = not shield
+    out.cannon = out.machine_gun and math.abs((me.turret - out.aim + 180) % 360 - 180) < 25
   end
   shoot_missiles(me, input.bullets, out)
   return out

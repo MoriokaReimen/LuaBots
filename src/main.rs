@@ -33,14 +33,14 @@ const BANNER_SIZE: f64 = 96.0;
 /// first entry is the player's template; a match uses the editor's code
 /// instead.
 const BOTS: [(&str, &str); 16] = {
-    let [a, b, c, d, e, f, g, h, i, j] = ENEMIES;
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m] = ENEMIES;
     let player = (editor::FILE_NAME, editor::TEMPLATE);
-    [player, a, b, c, d, e, f, g, h, i, j, a, b, c, d, e]
+    [player, a, b, c, d, e, f, g, h, i, j, k, l, m, a, b]
 };
 
-/// The ten enemy files: IDs 2 to 11 use one each, and IDs 12 to 16 the first
-/// five again (FR-29).
-const ENEMIES: [(&str, &str); 10] = [
+/// The thirteen enemy files: IDs 2 to 14 use one each, and IDs 15 and 16 the
+/// first two again (FR-29).
+const ENEMIES: [(&str, &str); 13] = [
     ("hunter.lua", include_str!("../bots/hunter.lua")),
     ("patrol.lua", include_str!("../bots/patrol.lua")),
     ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
@@ -51,6 +51,9 @@ const ENEMIES: [(&str, &str); 10] = [
     ("rocketeer.lua", include_str!("../bots/rocketeer.lua")),
     ("turtle.lua", include_str!("../bots/turtle.lua")),
     ("skirmisher.lua", include_str!("../bots/skirmisher.lua")),
+    ("phantom.lua", include_str!("../bots/phantom.lua")),
+    ("berserker.lua", include_str!("../bots/berserker.lua")),
+    ("vulture.lua", include_str!("../bots/vulture.lua")),
 ];
 
 /// Opens the game window: write a robot in Lua and fight fifteen built-in robots.
@@ -925,8 +928,8 @@ fn draw_texts(game: &Match, seed: u64, view: &View) {
 mod tests {
     use super::*;
 
-    /// File name and code of the ten enemy files of FR-29, in ID order.
-    const FILES: [(&str, &str); 10] = [
+    /// File name and code of the thirteen enemy files of FR-29, in ID order.
+    const FILES: [(&str, &str); 13] = [
         ("hunter.lua", include_str!("../bots/hunter.lua")),
         ("patrol.lua", include_str!("../bots/patrol.lua")),
         ("sitting-duck.lua", include_str!("../bots/sitting-duck.lua")),
@@ -937,6 +940,9 @@ mod tests {
         ("rocketeer.lua", include_str!("../bots/rocketeer.lua")),
         ("turtle.lua", include_str!("../bots/turtle.lua")),
         ("skirmisher.lua", include_str!("../bots/skirmisher.lua")),
+        ("phantom.lua", include_str!("../bots/phantom.lua")),
+        ("berserker.lua", include_str!("../bots/berserker.lua")),
+        ("vulture.lua", include_str!("../bots/vulture.lua")),
     ];
 
     #[test]
@@ -959,11 +965,11 @@ mod tests {
             "rocketeer.lua",
             "turtle.lua",
             "skirmisher.lua",
+            "phantom.lua",
+            "berserker.lua",
+            "vulture.lua",
             "hunter.lua",
             "patrol.lua",
-            "sitting-duck.lua",
-            "ace.lua",
-            "combat.lua",
         ];
         assert_eq!(names, expected);
     }
@@ -971,9 +977,9 @@ mod tests {
     #[test]
     fn fr_29_each_enemy_has_the_code_of_its_file() {
         assert_eq!(BOTS.len(), 16);
-        // IDs 2 to 11 use the ten files, IDs 12 to 16 the first five again.
+        // IDs 2 to 14 use the thirteen files, IDs 15 and 16 the first two again.
         for (index, bot) in BOTS.iter().enumerate().skip(1) {
-            assert_eq!(*bot, FILES[(index - 1) % 10], "robot {}", index + 1);
+            assert_eq!(*bot, FILES[(index - 1) % 13], "robot {}", index + 1);
         }
     }
 

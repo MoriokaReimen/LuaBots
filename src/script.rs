@@ -569,6 +569,9 @@ mod tests {
             ("rocketeer.lua", ROCKETEER),
             ("turtle.lua", TURTLE),
             ("skirmisher.lua", SKIRMISHER),
+            ("phantom.lua", include_str!("../bots/phantom.lua")),
+            ("berserker.lua", include_str!("../bots/berserker.lua")),
+            ("vulture.lua", include_str!("../bots/vulture.lua")),
         ];
         for (id, (name, source)) in (1..).zip(bots) {
             let loaded = Script::from_source(name, source, 1, id);
@@ -599,15 +602,19 @@ mod tests {
     /// robot 2 runs `enemy` at `ME + offset` with angle π (toward robot 1
     /// when it is ahead of it).
     fn duel(me: &str, enemy: &str, offset: (f64, f64)) -> Match {
+        let there = (ME.0 + offset.0, ME.1 + offset.1, PI);
+        duel_at(me, (ME.0, ME.1, 0.0), enemy, there)
+    }
+
+    /// A match without obstacles between `me` and `enemy`, which start at the
+    /// given x, y and angle.
+    fn duel_at(me: &str, here: (f64, f64, f64), enemy: &str, there: (f64, f64, f64)) -> Match {
         use crate::arena::{Arena, RobotStart};
-        let start = |x, y, angle| RobotStart { x, y, angle };
+        let start = |(x, y, angle)| RobotStart { x, y, angle };
         let arena = Arena {
             packs: Vec::new(),
             obstacles: Vec::new(),
-            robots: vec![
-                start(ME.0, ME.1, 0.0),
-                start(ME.0 + offset.0, ME.1 + offset.1, std::f64::consts::PI),
-            ],
+            robots: vec![start(here), start(there)],
         };
         Match::new(vec![bot(me, 1), bot(enemy, 2)], arena)
     }
@@ -639,6 +646,12 @@ mod tests {
             panic!("two robots");
         };
         (a.x - b.x).hypot(a.y - b.y)
+    }
+
+    #[test]
+    fn battle_fr_47_hunter_fires_at_an_idle_enemy_at_the_view_limit() {
+        let command = first_command(HUNTER, (VIEW_RADIUS, 0.0));
+        assert!(command.cannon, "{command:?}");
     }
 
     #[test]
@@ -679,6 +692,45 @@ mod tests {
         }
         assert!(shielded, "the shield was never up");
         assert_eq!(game.robots()[0].hp, 100);
+    }
+
+    /// The `turn` of the brawler at (500, 700) with angle 0 in each of 5
+    /// frames in which an enemy that started at `there` drives with boost.
+    fn brawler_turns(there: (f64, f64, f64)) -> Vec<f64> {
+        let racer = "function update() return { throttle = 100, boost = true } end";
+        let mut game = duel_at(IDLE, (500.0, 700.0, 0.0), racer, there);
+        let brawler = bot(BRAWLER, 1);
+        let turn = |_| {
+            assert_eq!(game.step(), Vec::<String>::new());
+            brawler.update(&game, 0).expect("update runs").turn
+        };
+        (0..5).map(turn).collect()
+    }
+
+    #[test]
+    fn game_window_fr_53_brawler_keeps_its_hull_at_a_near_enemy_that_boosts_away() {
+        let turns = brawler_turns((560.0, 700.0, 0.0));
+        assert!(turns.iter().all(|turn| turn.abs() < 1.0), "{turns:?}");
+    }
+
+    #[test]
+    fn game_window_fr_53_brawler_turns_to_a_near_enemy_that_boosts_across() {
+        let turns = brawler_turns((600.0, 640.0, PI / 2.0));
+        // The enemy passes ahead from left to right. A NaN would arrive as 0.
+        assert!(turns.iter().all(|turn| *turn > 0.0), "{turns:?}");
+    }
+
+    #[test]
+    fn game_window_fr_54_sniper_at_the_edge_does_not_drive_toward_the_enemy() {
+        let here = (50.0, 300.0, PI / 2.0);
+        let mut game = duel_at(SNIPER, here, IDLE, (90.0, 520.0, 0.0));
+        let start = distance(&game);
+        for frame in 0..60 {
+            assert_eq!(game.step(), Vec::<String>::new());
+            // The tolerance is for the way it covers while it turns.
+            let now = distance(&game);
+            assert!(now > start - 10.0, "frame {frame}: {now}, start {start}");
+        }
     }
 
     #[test]
