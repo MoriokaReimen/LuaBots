@@ -20,6 +20,10 @@ pub const FILE_NAME: &str = "player.lua";
 /// window FR-29).
 pub const TEMPLATE: &str = include_str!("../bots/template.lua");
 
+/// The guide that `Docs` shows: how to write the code of a robot, as Lua code
+/// that works (FR-29 to FR-31).
+pub const GUIDE: &str = include_str!("../bots/guide.lua");
+
 /// Status line after a successful `Build` (FR-6).
 pub const BUILD_OK: &str = "build ok";
 

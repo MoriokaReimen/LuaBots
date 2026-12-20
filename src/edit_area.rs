@@ -147,6 +147,7 @@ impl EditArea {
             changed |= self.key(key);
         }
         self.mouse(&cells);
+        self.wheel(&cells);
         let selected = self.buffer.selection().is_some();
         if let Some(at) = self.changed_at
             && format_due(get_time() - at, selected)
@@ -159,6 +160,16 @@ impl EditArea {
             self.first_line = scroll_to(self.first_line, line, cells.rows);
             self.first_col = scroll_to(self.first_col, col, cells.cols);
         }
+        self.draw(&cells);
+        self.draw_cursor(&cells);
+    }
+
+    /// Draws the text in the window rectangle `area`, in a text of size
+    /// `font`, for reading only (FR-24 to FR-26): the mouse wheel scrolls it,
+    /// and keys and mouse presses do nothing.
+    pub fn read_only_frame(&mut self, area: Rect, font: f32) {
+        let cells = Cells::new(area, font);
+        self.wheel(&cells);
         self.draw(&cells);
     }
 
@@ -184,7 +195,7 @@ impl EditArea {
         changed
     }
 
-    /// Mouse press, drag (FR-11) and wheel (FR-14).
+    /// Mouse press and drag (FR-11).
     fn mouse(&mut self, cells: &Cells) {
         let (x, y) = mouse_position();
         let pressed = is_mouse_button_pressed(MouseButton::Left);
@@ -200,11 +211,17 @@ impl EditArea {
             let place = place_at(self.buffer.text(), line, col);
             self.buffer.set_cursor(place, !pressed);
         }
-        let lines = self.buffer.text().split('\n').count();
-        self.first_line = wheel_scroll(self.first_line, mouse_wheel().1, lines);
     }
 
-    /// Draws the background, the selection, the code and the cursor.
+    /// Mouse wheel (FR-14, FR-26).
+    fn wheel(&mut self, cells: &Cells) {
+        if under_pointer(cells.area, mouse_position().0) {
+            let lines = self.buffer.text().split('\n').count();
+            self.first_line = wheel_scroll(self.first_line, mouse_wheel().1, lines);
+        }
+    }
+
+    /// Draws the background, the selection and the code.
     fn draw(&self, cells: &Cells) {
         let area = cells.area;
         draw_rectangle(area.x, area.y, area.w, area.h, EDIT_BACK);
@@ -226,7 +243,6 @@ impl EditArea {
             }
             start += len + 1;
         }
-        self.draw_cursor(cells);
     }
 
     /// Draws the visible part of the line `text`, whose top is at window y
@@ -382,6 +398,14 @@ fn wheel_scroll(first: usize, wheel: f32, lines: usize) -> usize {
     }
 }
 
+/// Whether the mouse wheel belongs to the pane `area` when the pointer is at
+/// window x `x` (FR-26). The left edge belongs to the pane, the right edge to
+/// the next one. Only x counts, so a pane as wide as the window has the wheel
+/// wherever the pointer is.
+fn under_pointer(area: Rect, x: f32) -> bool {
+    (area.x..area.x + area.w).contains(&x)
+}
+
 /// The columns of a line that are selected, as `(from, to)` with
 /// `from < to`. `selection` is the selected range of the code, `start` the
 /// place of the first character of the line and `len` its length; the line
@@ -458,6 +482,22 @@ mod tests {
         assert_eq!(wheel_scroll(5, -1.0, 20), 8);
         assert_eq!(wheel_scroll(18, -1.0, 20), 19);
         assert_eq!(wheel_scroll(0, -1.0, 0), 0);
+    }
+
+    #[test]
+    fn fr_26_wheel_belongs_to_the_half_under_the_pointer() {
+        let left = Rect::new(0.0, 50.0, 400.0, 500.0);
+        let right = Rect::new(400.0, 50.0, 400.0, 500.0);
+        for (x, on_left, on_right) in [
+            (0.0, true, false),
+            (399.0, true, false),
+            (400.0, false, true),
+            (799.0, false, true),
+            (800.0, false, false),
+        ] {
+            assert_eq!(under_pointer(left, x), on_left, "left half, x {x}");
+            assert_eq!(under_pointer(right, x), on_right, "right half, x {x}");
+        }
     }
 
     #[test]

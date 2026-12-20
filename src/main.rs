@@ -395,12 +395,16 @@ async fn run(seed: u64) {
         area: EditArea::new(&editor::start_code(Path::new("."))),
         file: PathBuf::from(editor::FILE_NAME),
         status: String::new(),
+        guide: EditArea::new(editor::GUIDE),
+        show_guide: false,
     };
     let mut screen = Some(Screen::Welcome);
     while let Some(current) = screen {
         clear_background(BLACK);
         // In every frame: keys of the other screens must not reach the code.
         code.area.poll();
+        // The guide takes no keys, but macroquad keeps them until polled.
+        code.guide.poll();
         screen = match current {
             Screen::Welcome => welcome(&sprites.welcome),
             Screen::Editor => code.screen(seed),
@@ -441,6 +445,9 @@ struct Code {
     /// The file `Save` writes to: the one `Load` read last (FR-7, FR-8).
     file: PathBuf,
     status: String,
+    /// The guide and whether it is shown (Code editor FR-22, FR-28).
+    guide: EditArea,
+    show_guide: bool,
 }
 
 impl Code {
@@ -450,14 +457,13 @@ impl Code {
     fn screen(&mut self, seed: u64) -> Option<Screen> {
         let size = EDITOR_TEXT * View::current().scale;
         let row = size * 3.0;
-        let labels = ["Build", "Save", "Load", "Play"];
+        let labels = ["Build", "Save", "Load", "Play", "Docs"];
         let clicked = (0u8..)
             .zip(labels)
             .map(|(n, label)| button(label, size * (4.0 + 7.0 * f32::from(n)), row / 2.0, size))
             .position(|clicked| clicked);
         let height = screen_height() - row - size * 2.0;
-        self.area
-            .frame(Rect::new(0.0, row, screen_width(), height), size);
+        self.panes(Rect::new(0.0, row, screen_width(), height), size);
         // FR-47: one line directly above the edit area and one directly below.
         draw_rectangle(0.0, row - 2.0, screen_width(), 2.0, CYAN);
         draw_rectangle(0.0, row + height, screen_width(), 2.0, CYAN);
@@ -473,9 +479,25 @@ impl Code {
             Some(1) => self.status = editor::save(&self.file, self.area.buffer.text()),
             Some(2) => self.load(),
             Some(3) => return Some(self.play(seed)),
+            Some(4) => self.show_guide = !self.show_guide,
             _ => {}
         }
         Some(Screen::Editor)
+    }
+
+    /// Draws the edit area in the window rectangle `place`, in a text of size
+    /// `size`; while the guide is shown, the edit area has the left half and
+    /// the guide the right half (Code editor FR-23).
+    fn panes(&mut self, place: Rect, size: f32) {
+        if !self.show_guide {
+            return self.area.frame(place, size);
+        }
+        let half = place.w / 2.0;
+        self.area.frame(Rect { w: half, ..place }, size);
+        // After the code: covers a selection that is wider than its half.
+        let right = Rect::new(place.x + half, place.y, half, place.h);
+        self.guide.read_only_frame(right, size);
+        draw_rectangle(right.x - 1.0, place.y, 2.0, place.h, CYAN);
     }
 
     /// `Load` (Code editor FR-8, FR-20, FR-21): reads the file chosen in the
